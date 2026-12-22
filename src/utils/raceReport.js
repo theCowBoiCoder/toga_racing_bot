@@ -2,6 +2,8 @@ const { escapeMarkdown } = require('discord.js');
 
 const skies = ['☀️ Clear', '🌤️ Partly cloudy', '⛅ Mostly cloudy', '🌥️ Overcast'];
 const compass = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+const TOGA_PURPLE = 0x1a0b4c;
+const medals = ['🥇', '🥈', '🥉'];
 const licences = ['R', 'D', 'C', 'B', 'A', 'Pro', 'Pro'];
 
 /** iRacing lap times are in ten-thousandths of a second; -1 means no lap. */
@@ -39,10 +41,20 @@ function weatherText(weather) {
   return [skies[weather.skies], temp, wind.trim()].filter(Boolean).map((part) => ` • ${part}`).join('');
 }
 
-const block = (lines) => '```\n' + lines.filter((line) => line !== null).join('\n') + '\n```';
+const stat = (name, value) => ({ name, value, inline: true });
 
-/** Builds the report for one driver, or null if they have no race result in this session. */
-function buildRaceReportEmbed(result, custId, discordId) {
+/** Places gained or lost against qualifying, such as "▲ 3 places". */
+function placesChanged(from, to) {
+  if (from === to) return 'held position';
+  const places = Math.abs(from - to);
+  return `${from > to ? '▲' : '▼'} ${places} place${places === 1 ? '' : 's'}`;
+}
+
+/**
+ * Builds the report for one driver, or null if they have no race result in this session.
+ * The purple is too dark to stand out as a side bar, so the logo carries it as well.
+ */
+function buildRaceReportEmbed(result, custId, discordId, logoUrl) {
   const race = result.session_results.find((session) => session.simsession_number === 0
     && session.simsession_type_name.includes('Race'));
   const row = findDriver(race?.results, custId);
@@ -62,59 +74,38 @@ function buildRaceReportEmbed(result, custId, discordId) {
     : 0;
   const rated = row.oldi_rating > 0 && row.newi_rating > 0;
   const sameLicence = Math.ceil(row.old_license_level / 4) === Math.ceil(row.new_license_level / 4);
-  const safety = `${licence(row.old_license_level, row.old_sub_level)} → ${licence(row.new_license_level, row.new_sub_level)}`;
-
   const track = [result.track.track_name, result.track.config_name].filter((part) => part && part !== 'N/A').join(' - ');
-  const title = escapeMarkdown(`${result.session_name || result.series_name} @ ${track}`).replace(/[[\]]/g, '');
-  const url = `https://members-ng.iracing.com/web/racing/results-stats/results?subsessionid=${result.subsession_id}`;
   const started = Math.floor(Date.parse(result.start_time) / 1000);
+  const finish = position(row);
+  const quali = qualifying ? position(qualifying) : null;
+  const inClass = classIds.size > 1 ? ' in class' : '';
 
   return {
-    color: 0xff3d57,
+    color: TOGA_PURPLE,
+    author: { name: 'TOGA Racing • Race Report', icon_url: logoUrl },
+    thumbnail: logoUrl ? { url: logoUrl } : undefined,
+    title: escapeMarkdown(`${result.session_name || result.series_name} @ ${track}`).slice(0, 256),
+    url: `https://members-ng.iracing.com/web/racing/results-stats/results?subsessionid=${result.subsession_id}`,
     description: [
-      `## 🏁 <@${discordId}> — P${position(row)}${classIds.size > 1 ? ' in class' : ''}`
-        + `${qualifying ? ` (Quali P${position(qualifying)})` : ''}${flag(row.country_code)}`,
-      `[*${title}*](${url})`,
-      `<t:${started}:f>${weatherText(result.weather)}`,
-    ].join('\n'),
+      `## ${medals[finish - 1] ?? '🏁'} <@${discordId}> — P${finish}${inClass}${flag(row.country_code)}`,
+      quali ? `Qualified **P${quali}** • ${placesChanged(quali, finish)}` : null,
+      `-# <t:${started}:f>${weatherText(result.weather)}`,
+    ].filter(Boolean).join('\n'),
     fields: [
-      {
-        name: 'Split Info',
-        value: block([
-          split ? `Split: ${split}/${splits.length}` : null,
-          `Entries: ${race.results.length}`,
-          minutes ? `Race length: ${minutes} minutes` : null,
-        ]),
-      },
-      {
-        name: 'Class Info',
-        value: block([
-          `SoF: ${carClass?.strength_of_field || result.event_strength_of_field}`,
-          `Class Entries: ${carClass?.num_entries || classEntries}`,
-          `Class: ${carClass?.name ?? row.car_class_name ?? 'Unknown'}`,
-          `Car: ${row.car_name}`,
-        ]),
-      },
-      {
-        name: 'Performance',
-        value: block([
-          `Laps Completed: ${row.laps_complete}`,
-          `Best Lap: ${formatLap(row.best_lap_time)}`,
-          `Average Lap: ${formatLap(row.average_lap)}`,
-          rated ? `iRating: ${row.oldi_rating} → ${row.newi_rating} (${signed(row.newi_rating - row.oldi_rating)})` : null,
-          row.old_sub_level >= 0 && row.new_sub_level >= 0
-            ? `Safety Rating: ${safety}${sameLicence ? ` (${signed((row.new_sub_level - row.old_sub_level) / 100, 2)})` : ''}`
-            : null,
-        ]),
-      },
-      {
-        name: 'Race Incidents',
-        value: block([
-          `Incident points: ${row.incidents}`,
-          row.reason_out && row.reason_out !== 'Running' ? `Out: ${row.reason_out}` : null,
-        ]),
-      },
-    ],
+      rated ? stat('📈 iRating', `**${row.newi_rating}**  \`${signed(row.newi_rating - row.oldi_rating)}\``) : null,
+      row.old_sub_level >= 0 && row.new_sub_level >= 0
+        ? stat('🛡️ Safety', `**${licence(row.new_license_level, row.new_sub_level)}**  \`${sameLicence
+          ? signed((row.new_sub_level - row.old_sub_level) / 100, 2)
+          : `was ${licence(row.old_license_level, row.old_sub_level)}`}\``)
+        : null,
+      stat('⚠️ Incidents', `**${row.incidents}x**${row.reason_out && row.reason_out !== 'Running' ? ` • ${row.reason_out}` : ''}`),
+      stat('⏱️ Best lap', `**${formatLap(row.best_lap_time)}**`),
+      stat('🔁 Average lap', `**${formatLap(row.average_lap)}**`),
+      stat('🏎️ Laps', `**${row.laps_complete}**${minutes ? ` • ${minutes} min race` : ''}`),
+      stat('👥 Field', `${split ? `Split **${split}/${splits.length}** • ` : ''}${race.results.length} entries`),
+      stat('💪 SoF', `**${carClass?.strength_of_field || result.event_strength_of_field}**`),
+      stat('🚗 Car', `${row.car_name}\n-# ${carClass?.name ?? row.car_class_name ?? 'Unknown class'} • ${carClass?.num_entries || classEntries} in class`),
+    ].filter(Boolean),
   };
 }
 

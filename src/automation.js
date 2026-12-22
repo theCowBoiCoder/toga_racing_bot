@@ -277,7 +277,9 @@ class Automation {
       if (store.getLink(discordUserId)?.cust_id !== custId) return;
 
       // No embed means they joined the session but have no race result
-      const embed = buildRaceReportEmbed(results.get(race.id), custId, discordUserId);
+      const embed = buildRaceReportEmbed(
+        results.get(race.id), custId, discordUserId, this.client.user?.displayAvatarURL({ extension: 'png', size: 256 })
+      );
       if (embed) {
         await channel.send({ embeds: [embed], allowedMentions: { parse: [] } });
         console.log(`[Automation] Posted race report for ${link.display_name} (subsession ${race.id})`);

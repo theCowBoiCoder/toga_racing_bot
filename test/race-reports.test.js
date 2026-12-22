@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const test = require('node:test');
+const { EmbedBuilder } = require('discord.js');
 
 // Keep the store in memory: tests must never touch data/
 const writes = [];
@@ -54,13 +55,30 @@ function setup(api = {}) {
 
 test('the report shows result, class and rating changes', () => {
   const embed = buildRaceReportEmbed(result([row({ cust_id: 2, finish_position: 0 }), row({})]), 1, '42');
-  const text = [embed.description, ...embed.fields.map((field) => field.value)].join('\n');
+  const text = [embed.title, embed.description, ...embed.fields.map((field) => field.value)].join('\n');
   for (const expected of [
-    '<@42> — P9 (Quali P8) 🇬🇧', 'Draft Master @ Talladega Superspeedway*', 'Overcast • 19 °C • Wind 9 km/h E',
-    'Split: 1/3', 'Race length: 13 minutes', 'SoF: 2894', 'Laps Completed: 16', 'Best Lap: 0:49.0489',
-    'iRating: 1956 → 1997 (+41)', 'Safety Rating: A 2.51 → A 2.40 (-0.11)', 'Incident points: 4',
+    '🏁 <@42> — P9 🇬🇧', 'Qualified **P8** • ▼ 1 place\n', 'Draft Master @ Talladega Superspeedway',
+    'Overcast • 19 °C • Wind 9 km/h E', 'Split **1/3** • 2 entries', '13 min race', '**2894**', '**16**', '**0:49.0489**',
+    '**1997**  `+41`', '**A 2.40**  `-0.11`', '**4x**', 'Ford Mustang\n-# DraftMaster • 2 in class',
   ]) assert.ok(text.includes(expected), `missing ${expected}\n${text}`);
+  assert.equal(embed.color, 0x1a0b4c);
   assert.equal(buildRaceReportEmbed(result([row({})]), 99, '42'), null);
+});
+
+test('the report handles wins, new licences, retirements and missing ratings', () => {
+  const build = (overrides, logo) => buildRaceReportEmbed(result([row(overrides)]), 1, '42', logo);
+  const values = (embed) => embed.fields.map((field) => field.value).join('\n');
+
+  const win = build({ finish_position: 0, new_license_level: 20, old_license_level: 16, old_sub_level: 399, new_sub_level: 402 }, 'https://cdn/x.png');
+  assert.match(win.description, /🥇 .*P1/);
+  assert.match(win.description, /▲ 7 places/);
+  assert.match(values(win), /\*\*A 4\.02\*\* {2}`was B 3\.99`/);
+  assert.equal(win.thumbnail.url, 'https://cdn/x.png');
+
+  const unrated = build({ oldi_rating: -1, newi_rating: -1, old_sub_level: -1, new_sub_level: -1, reason_out: 'Disconnected', best_lap_time: -1 });
+  assert.match(values(unrated), /4x\*\* • Disconnected/);
+  assert.ok(!unrated.fields.some((field) => /iRating|Safety/.test(field.name)));
+  new EmbedBuilder(unrated).toJSON();
 });
 
 test('team events and multi-class races use the driver row and class position', () => {
