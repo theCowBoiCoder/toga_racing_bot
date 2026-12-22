@@ -10,6 +10,7 @@ const store = require('../src/store');
 const lapRecords = require('../src/lapRecords');
 const records = require('../src/commands/records');
 const Automation = require('../src/automation');
+const { RecordRoles, roleName } = require('../src/recordRoles');
 
 console.log = () => {};
 console.error = () => {};
@@ -101,10 +102,13 @@ test('the best lap can come from any session, and classes and layouts are kept a
   setup({});
   const add = (more, track) => lapRecords.add(1, 'A', lapRecords.findBestLap(result(1, [row(1, 1124050, more)], track), 1));
   add({}); add({ car_class_short_name: 'GTP Class' }); // the same class
-  add({ car_class_short_name: 'GT3' });
+  add({ car_class_short_name: 'IMSA GT3', car_name: 'BMW M4 GT3 EVO' }); add({ car_class_short_name: 'Porsche 992GT3R', car_name: 'Porsche 911 GT3 R (992)' });
   add({ car_class_short_name: 'Hosted All Cars Class', car_name: 'Mazda MX-5' });
   add({}, { track: { track_id: 8, track_name: 'Circuit Paul Ricard', config_name: 'Club' } });
   assert.equal(lapRecords.search().length, 4);
+  add({ car_class_short_name: 'Porsche 992', car_name: 'Porsche 911 GT3 Cup (992)' }); // not a GT3 car
+  add({ car_class_short_name: 'Nissan GTP', car_name: 'Nissan GTP ZX-T' });
+  assert.equal(lapRecords.search().length, 6);
   assert.equal(lapRecords.search('mazda').length, 1);
 });
 
@@ -132,4 +136,79 @@ test('/records and the ranking button reply privately', async () => {
   await run('track 7');
   assert.match(replies.at(-1).embeds[0].title, /Track 7/);
   assert.ok(replies.every((message) => message.flags === 64));
+});
+
+/** A fake Discord server that keeps its roles and who has them. */
+function fakeServer() {
+  const server = { roles: [{ id: 'admin', name: '👑 Spa GTP', permissions: '8' }], held: {}, writes: 0, fail: null };
+  const memberRole = (route) => /members\/(.+)\/roles\/(.+)$/.exec(route).slice(1);
+  const change = (action) => async (route, options) => {
+    if (server.fail) throw server.fail;
+    server.writes += 1;
+    return action(route, options);
+  };
+  server.rest = {
+    get: async () => server.roles,
+    post: change((route, { body }) => { const role = { id: `r${server.roles.length}`, ...body }; server.roles.push(role); return role; }),
+    put: change((route) => { const [user, role] = memberRole(route); (server.held[role] ??= new Set()).add(user); }),
+    delete: change((route) => { const [user, role] = memberRole(route); server.held[role]?.delete(user); }),
+  };
+  server.holders = (name) => [...(server.held[server.roles.findLast((role) => role.name === name)?.id] ?? [])];
+  return server;
+}
+
+const spa = { track: { track_id: 523, track_name: 'Circuit de Spa-Francorchamps', config_name: 'Grand Prix Pits' } };
+
+test('a record role is created once and passed to whoever beats the record', async () => {
+  const { automation, posts } = setup({
+    1: [[10, -5, result(10, [row(1, 1240000)], spa)], [11, 0, result(11, [row(1, 1230000)], spa)]],
+    2: [[12, 0.1, result(12, [row(2, 1220000)], spa)]],
+  });
+  const server = fakeServer();
+  automation.recordRoles = new RecordRoles(server.rest, 'guild');
+  await automation.checkRaceReports();
+
+  assert.deepEqual(server.holders('👑 Spa GTP'), ['d2']);
+  assert.equal(server.held.admin, undefined); // a role that grants something is never used
+  assert.equal(server.roles.length, 2);
+  assert.equal(server.roles[1].permissions, '0');
+  assert.match(posts.records.at(-1).embeds[0].description, /<@&r1> now belongs to <@d2>/);
+  assert.deepEqual(posts.records.at(-1).allowedMentions, { parse: [] });
+
+  const { writes } = server;
+  await automation.checkRaceReports();
+  assert.equal(server.writes, writes); // nothing changed hands
+
+  delete store.links.d2;
+  await automation.checkRaceReports();
+  assert.deepEqual(server.holders('👑 Spa GTP'), []);
+});
+
+test('role problems do not stop posts, and deleted roles are made again', async () => {
+  const { automation, posts } = setup({ 1: [[10, 0, result(10, [row(1, 1240000)], spa)]] });
+  const server = fakeServer();
+  server.fail = Object.assign(new Error('Missing Permissions'), { code: 50013 });
+  automation.recordRoles = new RecordRoles(server.rest, 'guild');
+  await automation.checkRaceReports();
+  assert.equal(posts.records.length, 1);
+  assert.equal(posts.reports.length, 1);
+
+  server.fail = null;
+  await new RecordRoles(server.rest, 'guild').sync(); // after a restart
+  assert.deepEqual(server.holders('👑 Spa GTP'), ['d1']);
+
+  server.roles.pop();
+  await new RecordRoles(server.rest, 'guild').sync();
+  assert.deepEqual(server.holders('👑 Spa GTP'), ['d1']);
+  assert.equal(server.roles.length, 2);
+});
+
+test('only major tracks and classes have roles', () => {
+  const name = (trackName, layout, className = 'GT3') => roleName({ trackName, layout, className });
+  assert.equal(name('Circuit de Spa-Francorchamps', 'Endurance'), '👑 Spa GT3 (Endurance)');
+  assert.equal(name('Mount Panorama Circuit', null, 'GT4'), '👑 Bathurst GT4');
+  assert.equal(name('Nürburgring Combined', 'Gesamtstrecke 24h'), '👑 Nürburgring GT3');
+  assert.equal(name('Okayama International Circuit', 'Full Course'), null);
+  assert.equal(name('[Legacy] Silverstone Circuit - 2008', 'Grand Prix'), null);
+  assert.equal(name('Road America', 'Full Course', 'MX-5'), null);
 });

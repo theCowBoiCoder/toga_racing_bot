@@ -19,7 +19,7 @@ const header = (logoUrl) => ({
 });
 
 /** The channel message for a new or beaten team record. */
-function buildRecordMessage({ key, board, previous, record }, logoUrl) {
+function buildRecordMessage({ key, board, previous, record }, logoUrl, role) {
   const line = (lap, gain = '') => `\`${formatTime(lap.time)}\`${gain} – **${escapeMarkdown(lap.driver)}**`;
   const embed = {
     ...header(logoUrl),
@@ -32,6 +32,7 @@ function buildRecordMessage({ key, board, previous, record }, logoUrl) {
       '',
       previous ? `**Old:** ${line(previous)}` : null,
       `**New:** ${line(record, previous ? ` (-${seconds(previous.time - record.time)}s)` : '')}`,
+      role ? `\n<@&${role.roleId}> now belongs to <@${role.holder}>` : null,
       `-# Set in ${record.session} • <t:${Math.floor(Date.parse(record.date) / 1000)}:f>`,
     ].filter((text) => text !== null).join('\n'),
   };

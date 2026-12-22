@@ -15,10 +15,19 @@ function findDriver(rows, custId) {
   return null;
 }
 
-/** Hosted sessions can put every car in one class, which would mix up unlike cars. */
+/**
+ * iRacing names the same class differently in each series (GT3 Class, IMSA GT3, NECGT324)
+ * and uses the car's name in single-make series, so the main classes go by the car.
+ */
 function className(row) {
+  const car = row.car_name || '';
   const name = row.car_class_short_name || row.car_class_name || '';
-  return !name || /all cars/i.test(name) ? row.car_name : name;
+  if (/GT3/i.test(car) && !/Cup/i.test(car)) return 'GT3';
+  if (/GT4/i.test(car)) return 'GT4';
+  if (/Dallara P217/i.test(car)) return 'LMP2';
+  if ((/GTP/i.test(car) || name === 'GTP') && !/Nissan/i.test(car)) return 'GTP';
+  // Hosted sessions can put every car in one class, which would mix up unlike cars
+  return !name || /all cars/i.test(name) ? car : name;
 }
 
 /**
@@ -39,10 +48,13 @@ function findBestLap(result, custId) {
   }
   if (!best) return null;
 
+  const layout = result.track.config_name && result.track.config_name !== 'N/A' ? result.track.config_name : null;
   return {
     ...best,
     trackId: result.track.track_id,
-    track: [result.track.track_name, result.track.config_name].filter((part) => part && part !== 'N/A').join(' - '),
+    trackName: result.track.track_name,
+    layout,
+    track: [result.track.track_name, layout].filter(Boolean).join(' - '),
     subsessionId: result.subsession_id,
     date: result.start_time,
   };
@@ -67,7 +79,7 @@ class LapRecords {
     return { boards: {}, seeded: [] };
   }
 
-  _save() {
+  save() {
     try {
       fs.mkdirSync(path.dirname(RECORDS_FILE), { recursive: true });
       fs.writeFileSync(RECORDS_FILE, JSON.stringify(this.data, null, 2));
@@ -82,7 +94,9 @@ class LapRecords {
    */
   add(custId, driver, lap) {
     const key = boardKey(lap);
-    const board = this.data.boards[key] ?? { track: lap.track, className: lap.className, drivers: {} };
+    const board = this.data.boards[key] ?? {
+      track: lap.track, trackName: lap.trackName, layout: lap.layout, className: lap.className, drivers: {},
+    };
     const own = board.drivers[custId];
     if (own && own.time <= lap.time) return null;
 
@@ -90,15 +104,17 @@ class LapRecords {
     const { time, car, session, subsessionId, date } = lap;
     board.drivers[custId] = { driver, time, car, session, subsessionId, date };
     this.data.boards[key] = board;
-    this._save();
+    this.save();
 
     if (previous && previous.time <= time) return null;
     return { key, board, previous, record: board.drivers[custId] };
   }
 
-  /** Drivers on a board, fastest first. */
+  /** Drivers on a board, fastest first. Whoever set a time first keeps it if it is equalled. */
   ranking(key) {
-    return Object.values(this.data.boards[key]?.drivers ?? {}).sort((a, b) => a.time - b.time);
+    return Object.entries(this.data.boards[key]?.drivers ?? {})
+      .map(([custId, lap]) => ({ custId: Number(custId), ...lap }))
+      .sort((a, b) => a.time - b.time || Date.parse(a.date) - Date.parse(b.date));
   }
 
   /** Boards whose track or class contains the text, by track name. */
@@ -116,7 +132,7 @@ class LapRecords {
 
   markSeeded(custId) {
     this.data.seeded.push(custId);
-    this._save();
+    this.save();
   }
 }
 

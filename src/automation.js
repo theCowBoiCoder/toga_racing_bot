@@ -4,6 +4,7 @@ const { buildScheduleEmbed } = require('./utils/embeds');
 const { createRaceReport } = require('./utils/raceReport');
 const store = require('./store');
 const lapRecords = require('./lapRecords');
+const { RecordRoles } = require('./recordRoles');
 const { buildRecordMessage } = require('./utils/lapRecordEmbeds');
 
 // Races that started longer ago than this are never posted, so an outage can't cause
@@ -30,6 +31,7 @@ class Automation {
     this.scheduleChannelId = process.env.SCHEDULE_CHANNEL_ID || null;
     this.reportChannelId = process.env.RACE_REPORT_CHANNEL_ID || this.alertChannelId;
     this.recordChannelId = process.env.LAP_RECORD_CHANNEL_ID || null;
+    this.recordRoles = new RecordRoles(client.rest, process.env.DISCORD_GUILD_ID);
     this.intervals = [];
   }
 
@@ -248,6 +250,8 @@ class Automation {
     } catch (error) {
       console.error('[Automation] Race reports poll error:', error.message);
     } finally {
+      // Covers starting records, members who unlink, and any earlier failures
+      if (this.recordChannelId) await this.recordRoles.sync();
       this.checkingReports = false;
     }
   }
@@ -323,12 +327,13 @@ class Automation {
   async updateLapRecord(link, result) {
     const lap = lapRecords.findBestLap(result, link.cust_id);
     const change = lap && lapRecords.add(link.cust_id, link.display_name, lap);
-    if (!change || !this.recordChannelId) return;
+    if (!change || !this.recordChannelId) return; // checkRaceReports hands over any role
 
+    const role = await this.recordRoles.syncBoard(change.key);
     try {
       // Problems with this channel must not hold up the race report
       const channel = await this.client.channels.fetch(this.recordChannelId);
-      await channel.send(buildRecordMessage(change, this.logoUrl()));
+      await channel.send(buildRecordMessage(change, this.logoUrl(), role));
       console.log(`[Automation] Posted lap record for ${link.display_name} at ${change.board.track}`);
     } catch (err) {
       console.error('[Automation] Lap record saved but not posted:', err.message);
