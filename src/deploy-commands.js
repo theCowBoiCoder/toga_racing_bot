@@ -23,6 +23,7 @@ const laptimes = require('./commands/laptimes');
 const link = require('./commands/link');
 const unlink = require('./commands/unlink');
 const linked = require('./commands/linked');
+const records = require('./commands/records');
 const buildMyCommands = require('./commands/my');
 const buildShortcutCommands = require('./commands/shortcuts');
 
@@ -55,6 +56,7 @@ const commands = [
   link.data.toJSON(),
   unlink.data.toJSON(),
   linked.data.toJSON(),
+  records.data.toJSON(),
   ...buildMyCommands().map((cmd) => cmd.data.toJSON()),
   ...buildShortcutCommands().map((cmd) => cmd.data.toJSON()),
 ];

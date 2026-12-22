@@ -52,7 +52,9 @@ function setup(api = {}) {
       ...api,
     },
   };
-  return { automation: new Automation(client), posts, channel };
+  const automation = new Automation(client);
+  automation.reportChannelId = 'reports';
+  return { automation, posts, channel };
 }
 
 test('the report shows result, class and rating changes', () => {

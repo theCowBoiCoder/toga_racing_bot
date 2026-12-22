@@ -3,6 +3,9 @@ const { relativeCountdown } = require('./utils/time');
 const { buildScheduleEmbed } = require('./utils/embeds');
 const { createRaceReport } = require('./utils/raceReport');
 const store = require('./store');
+const lapRecords = require('./lapRecords');
+const { RecordRoles } = require('./recordRoles');
+const { buildRecordMessage } = require('./utils/lapRecordEmbeds');
 
 // Races that started longer ago than this are never posted, so an outage can't cause
 // a flood of old reports. Long enough for a 24 hour race.
@@ -27,6 +30,8 @@ class Automation {
     this.alertChannelId = process.env.ALERT_CHANNEL_ID || null;
     this.scheduleChannelId = process.env.SCHEDULE_CHANNEL_ID || null;
     this.reportChannelId = process.env.RACE_REPORT_CHANNEL_ID || this.alertChannelId;
+    this.recordChannelId = process.env.LAP_RECORD_CHANNEL_ID || null;
+    this.recordRoles = new RecordRoles(client.rest, process.env.DISCORD_GUILD_ID);
     this.intervals = [];
   }
 
@@ -34,9 +39,9 @@ class Automation {
    * Start all automation tasks.
    */
   start() {
-    if (!this.reportChannelId && !this.scheduleChannelId) {
+    if (!this.reportChannelId && !this.scheduleChannelId && !this.recordChannelId) {
       console.log('[Automation] No channel IDs configured, skipping automation.');
-      console.log('[Automation] Set ALERT_CHANNEL_ID, SCHEDULE_CHANNEL_ID or RACE_REPORT_CHANNEL_ID in .env to enable.');
+      console.log('[Automation] Set ALERT_CHANNEL_ID, SCHEDULE_CHANNEL_ID, RACE_REPORT_CHANNEL_ID or LAP_RECORD_CHANNEL_ID in .env to enable.');
       return;
     }
 
@@ -68,14 +73,15 @@ class Automation {
       console.log(`[Automation] Special event alerts enabled`);
     }
 
-    // Auto race reports for linked members every 3 minutes
-    if (this.reportChannelId) {
+    // Auto race reports and lap records for linked members every 3 minutes
+    if (this.reportChannelId || this.recordChannelId) {
       this.intervals.push(
         setInterval(() => this.checkRaceReports(), 3 * 60 * 1000)
       );
       // Initial check after 60s to let things settle
       setTimeout(() => this.checkRaceReports(), 60 * 1000);
-      console.log(`[Automation] Auto race reports enabled → channel ${this.reportChannelId}`);
+      if (this.reportChannelId) console.log(`[Automation] Auto race reports enabled → channel ${this.reportChannelId}`);
+      if (this.recordChannelId) console.log(`[Automation] Team lap records enabled → channel ${this.recordChannelId}`);
     }
   }
 
@@ -218,7 +224,7 @@ class Automation {
   }
 
   /**
-   * Poll linked members and post a report for every race they have finished.
+   * Poll linked members, post a report for every race they have finished and update lap records.
    */
   async checkRaceReports() {
     // A slow check must not overlap the next one, or races could be posted twice
@@ -229,7 +235,7 @@ class Automation {
       const entries = Object.entries(store.getAllLinks());
       if (entries.length === 0) return;
 
-      const channel = await this.client.channels.fetch(this.reportChannelId);
+      const channel = this.reportChannelId ? await this.client.channels.fetch(this.reportChannelId) : null;
       const results = new Map(); // shared, as several members may be in the same race
 
       for (const [discordUserId, link] of entries) {
@@ -244,6 +250,8 @@ class Automation {
     } catch (error) {
       console.error('[Automation] Race reports poll error:', error.message);
     } finally {
+      // Covers starting records, members who unlink, and any earlier failures
+      if (this.recordChannelId) await this.recordRoles.sync();
       this.checkingReports = false;
     }
   }
@@ -268,24 +276,67 @@ class Automation {
 
     races.sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
 
+    if (!lapRecords.isSeeded(custId)) {
+      await this.seedLapRecords(link, races.filter((race) => Date.parse(race.start) < since));
+    }
+
     for (const race of races) {
       if (Date.parse(race.start) < since || store.isRaceReported(custId, race.id)) continue;
 
       if (!results.has(race.id)) results.set(race.id, await api.getSubsessionResultLive(race.id));
 
       // No embed means they joined the session but have no race result
-      const embed = await createRaceReport(
-        api, results.get(race.id), custId, discordUserId, this.client.user?.displayAvatarURL({ extension: 'png', size: 256 })
-      );
+      const embed = channel && await createRaceReport(api, results.get(race.id), custId, discordUserId, this.logoUrl());
 
       // They may have used /unlink or /link while we waited on iRacing
       if (store.getLink(discordUserId)?.cust_id !== custId) return;
+
+      await this.updateLapRecord(link, results.get(race.id));
 
       if (embed) {
         await channel.send({ embeds: [embed], allowedMentions: { parse: [] } });
         console.log(`[Automation] Posted race report for ${link.display_name} (subsession ${race.id})`);
       }
       store.markRaceReported(custId, race.id);
+    }
+  }
+
+  logoUrl() {
+    return this.client.user?.displayAvatarURL({ extension: 'png', size: 256 });
+  }
+
+  /**
+   * Start a member's lap records from their recent races, without announcing old laps.
+   */
+  async seedLapRecords(link, races) {
+    for (const race of races) {
+      try {
+        const lap = lapRecords.findBestLap(await this.client.iracingAPI.getSubsessionResultLive(race.id), link.cust_id);
+        if (lap) lapRecords.add(link.cust_id, link.display_name, lap);
+      } catch (err) {
+        if (err.authFailed || err.status === 429) throw err;
+        console.error(`[Automation] Could not read old race ${race.id} for lap records:`, err.message);
+      }
+    }
+    lapRecords.markSeeded(link.cust_id);
+  }
+
+  /**
+   * Save a member's best lap from a session and announce it if it is a team record.
+   */
+  async updateLapRecord(link, result) {
+    const lap = lapRecords.findBestLap(result, link.cust_id);
+    const change = lap && lapRecords.add(link.cust_id, link.display_name, lap);
+    if (!change || !this.recordChannelId) return; // checkRaceReports hands over any role
+
+    const role = await this.recordRoles.syncBoard(change.key);
+    try {
+      // Problems with this channel must not hold up the race report
+      const channel = await this.client.channels.fetch(this.recordChannelId);
+      await channel.send(buildRecordMessage(change, this.logoUrl(), role));
+      console.log(`[Automation] Posted lap record for ${link.display_name} at ${change.board.track}`);
+    } catch (err) {
+      console.error('[Automation] Lap record saved but not posted:', err.message);
     }
   }
 }
