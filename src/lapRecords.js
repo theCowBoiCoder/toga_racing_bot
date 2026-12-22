@@ -3,8 +3,6 @@ const path = require('path');
 
 const RECORDS_FILE = path.join(__dirname, '..', 'data', 'lap-records.json');
 
-const sessionNames = { PRACTICE: 'Practice', QUALIFY: 'Qualifying', WARMUP: 'Warmup', RACE: 'Race' };
-
 /** Team events list the team first, with each driver nested underneath. */
 function findDriver(rows, custId) {
   for (const row of rows ?? []) {
@@ -53,25 +51,22 @@ function className(car, iracingClass) {
 }
 
 /**
- * A driver's fastest valid lap in any part of a session, or null if they set none.
+ * A driver's fastest valid race lap, or null if they set none. Practice and qualifying don't count.
  * iRacing gives times in ten-thousandths of a second; records use milliseconds, as shown.
  */
 function findBestLap(result, custId) {
   let best = null;
   for (const session of result.session_results) {
+    if (!/race/i.test(session.simsession_type_name)) continue; // there can be several, such as heats
     const row = findDriver(session.results, custId);
-    if (!row) continue;
-    const sessionName = sessionNames[session.simsession_name] ?? session.simsession_type_name;
-    for (const [time, label] of [[row.best_lap_time, sessionName], [row.best_qual_lap_time, 'Qualifying']]) {
-      if (time > 0 && (!best || Math.round(time / 10) < best.time)) {
-        best = {
-          time: Math.round(time / 10),
-          session: label,
-          car: row.car_name,
-          className: className(row.car_name || '', row.car_class_short_name || row.car_class_name || ''),
-        };
-      }
-    }
+    if (!(row?.best_lap_time > 0)) continue;
+    const time = Math.round(row.best_lap_time / 10);
+    if (best && best.time <= time) continue;
+    best = {
+      time,
+      car: row.car_name,
+      className: className(row.car_name || '', row.car_class_short_name || row.car_class_name || ''),
+    };
   }
   if (!best) return null;
 
@@ -93,6 +88,8 @@ const boardKey = (lap) => `${lap.trackId}-${lap.className.toLowerCase().replace(
 function regroup(boards) {
   const regrouped = {};
   for (const [oldKey, { drivers, roleId, roleHolder, ...details }] of Object.entries(boards)) {
+    // Keep a board that has lost its laps, so that its role can still be taken from the old holder
+    if (roleId && Object.keys(drivers).length === 0) regrouped[oldKey] ??= { ...details, drivers: {}, roleId, roleHolder };
     for (const [custId, lap] of Object.entries(drivers)) {
       const name = className(lap.car, details.className);
       const key = boardKey({ trackId: oldKey.split('-')[0], className: name });
@@ -104,10 +101,24 @@ function regroup(boards) {
   return regrouped;
 }
 
-/** Each linked member's best lap for every track and class. The fastest is the team record. */
+/**
+ * Records first included practice and qualifying laps. Remove those, and have every
+ * member's recent races read again to find the race laps they were hiding.
+ */
+function keepRaceLaps(data) {
+  if (data.raceOnly) return data;
+  for (const { drivers } of Object.values(data.boards)) {
+    for (const [custId, lap] of Object.entries(drivers)) {
+      if (!/race/i.test(lap.session)) delete drivers[custId];
+    }
+  }
+  return { ...data, seeded: [], raceOnly: true };
+}
+
+/** Each linked member's best race lap for every track and class. The fastest is the team record. */
 class LapRecords {
   constructor() {
-    this.data = this._load();
+    this.data = keepRaceLaps(this._load());
     this.data.boards = regroup(this.data.boards);
   }
 
@@ -144,8 +155,8 @@ class LapRecords {
     if (own && own.time <= lap.time) return null;
 
     const previous = this.ranking(key)[0] ?? null;
-    const { time, car, session, subsessionId, date } = lap;
-    board.drivers[custId] = { driver, time, car, session, subsessionId, date };
+    const { time, car, subsessionId, date } = lap;
+    board.drivers[custId] = { driver, time, car, subsessionId, date };
     this.data.boards[key] = board;
     this.save();
 
@@ -165,6 +176,7 @@ class LapRecords {
     const wanted = text.trim().toLowerCase();
     return Object.entries(this.data.boards)
       .map(([key, board]) => ({ key, ...board }))
+      .filter((board) => Object.keys(board.drivers).length > 0)
       .filter((board) => `${board.track} ${board.className}`.toLowerCase().includes(wanted))
       .sort((a, b) => a.track.localeCompare(b.track) || a.className.localeCompare(b.className));
   }
@@ -182,3 +194,4 @@ class LapRecords {
 module.exports = new LapRecords();
 module.exports.findBestLap = findBestLap;
 module.exports.regroup = regroup;
+module.exports.keepRaceLaps = keepRaceLaps;
