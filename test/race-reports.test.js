@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const test = require('node:test');
-const { EmbedBuilder } = require('discord.js');
+const { EmbedBuilder, MessageFlags, PermissionFlagsBits, PermissionsBitField } = require('discord.js');
 
 // Keep the store in memory: tests must never touch data/
 const writes = [];
@@ -10,6 +10,7 @@ fs.writeFileSync = (file) => writes.push(file);
 const store = require('../src/store');
 const Automation = require('../src/automation');
 const link = require('../src/commands/link');
+const linked = require('../src/commands/linked');
 const { buildRaceReportEmbed, createRaceReport } = require('../src/utils/raceReport');
 
 console.log = () => {};
@@ -199,4 +200,29 @@ test('/link uses the exact customer number and refuses unknown or taken ones', a
   assert.equal(store.getLink('a').cust_id, 7);
   assert.match((await run('b', 7)).content, /already linked/);
   assert.equal(store.getLink('b'), null);
+});
+
+test('/linked lists every linked member privately, and only for staff', async () => {
+  setup();
+  const run = async (permission) => {
+    const replies = [];
+    const send = async (message) => replies.push(message);
+    await linked.execute({ memberPermissions: new PermissionsBitField(permission), reply: send, followUp: send });
+    assert.ok(replies.every((message) => message.flags === MessageFlags.Ephemeral));
+    return replies;
+  };
+  assert.match((await run(PermissionFlagsBits.ManageGuild))[0].content, /Nobody/);
+
+  for (let i = 1; i <= 30; i++) store.link(String(i), 1000 + i, `Driver_${i}`);
+  const denied = await run(PermissionFlagsBits.SendMessages);
+  assert.equal(denied.length, 1);
+  assert.match(denied[0].content, /Only staff/);
+  assert.equal(denied[0].embeds, undefined);
+
+  const pages = await run(PermissionFlagsBits.ManageGuild);
+  assert.equal(pages.length, 2);
+  assert.match(pages[0].embeds[0].data.title, /\(30\)/);
+  const listed = pages.map((page) => page.embeds[0].data.description).join('\n').split('\n');
+  assert.equal(listed.length, 30);
+  assert.ok(listed.some((line) => line.startsWith('<@7> • **Driver\\_7** • `1007` • <t:')));
 });
