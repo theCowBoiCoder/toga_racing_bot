@@ -44,8 +44,9 @@ module.exports = {
   async button(interaction) {
     const key = interaction.customId.slice(RANKING_PREFIX.length);
     const board = lapRecords.data.boards[key];
-    await privately(interaction, board
-      ? { embeds: [buildRankingEmbed(board, lapRecords.ranking(key), logo(interaction))] }
-      : { content: 'That ranking no longer exists.' });
+    const drivers = lapRecords.ranking(key);
+    await privately(interaction, drivers.length > 0
+      ? { embeds: [buildRankingEmbed(board, drivers, logo(interaction))] }
+      : { content: 'No linked driver has a lap on that ranking any more.' });
   },
 };

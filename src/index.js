@@ -25,6 +25,7 @@ const laptimes = require('./commands/laptimes');
 const link = require('./commands/link');
 const unlink = require('./commands/unlink');
 const linked = require('./commands/linked');
+const unlinkMember = require('./commands/unlinkMember');
 const records = require('./commands/records');
 const buildMyCommands = require('./commands/my');
 const buildShortcutCommands = require('./commands/shortcuts');
@@ -82,7 +83,7 @@ for (const cmd of coreCommands) {
 }
 
 // Account linking commands
-const accountCommands = [link, unlink, linked, records];
+const accountCommands = [link, unlink, linked, unlinkMember, records];
 for (const cmd of accountCommands) {
   client.commands.set(cmd.data.name, cmd);
 }
