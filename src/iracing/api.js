@@ -69,7 +69,9 @@ class IracingAPI {
               return;
             }
             if (res.statusCode !== 200) {
-              reject(new Error(`iRacing API error (${res.statusCode}): ${body.substring(0, 200)}`));
+              const error = new Error(`iRacing API error (${res.statusCode}): ${body.substring(0, 200)}`);
+              error.status = res.statusCode;
+              reject(error);
               return;
             }
             resolve(JSON.parse(body));
@@ -226,13 +228,43 @@ class IracingAPI {
   }
 
   /**
-   * Get recent races for a member (uncached for polling).
+   * Same as request(), but uncached. Used for polling.
    */
-  async getMemberRecentRacesLive(custId) {
+  async requestLive(path) {
     const token = await this.auth.getToken();
-    const meta = await this._get(`${API_BASE}/data/stats/member_recent_races?cust_id=${custId}`, token);
+    const meta = await this._get(`${API_BASE}${path}`, token);
     if (meta.link) return this._get(meta.link, null);
     return meta;
+  }
+
+  /**
+   * Get recent official races for a member (uncached for polling).
+   */
+  async getMemberRecentRacesLive(custId) {
+    return this.requestLive(`/data/stats/member_recent_races?cust_id=${custId}`);
+  }
+
+  /**
+   * Get hosted and league sessions a member joined since a time (uncached for polling).
+   */
+  async getMemberHostedRacesLive(custId, since) {
+    const begin = `${new Date(since).toISOString().slice(0, 16)}Z`;
+    const search = await this.requestLive(
+      `/data/results/search_hosted?cust_id=${custId}&start_range_begin=${encodeURIComponent(begin)}`
+    );
+    const chunks = search.data?.chunk_info;
+    const sessions = [];
+    for (const file of chunks?.chunk_file_names || []) {
+      sessions.push(...(await this._get(chunks.base_download_url + file, null)));
+    }
+    return sessions;
+  }
+
+  /**
+   * Get subsession result details (uncached, the responses are large).
+   */
+  async getSubsessionResultLive(subsessionId) {
+    return this.requestLive(`/data/results/get?subsession_id=${subsessionId}`);
   }
 
   // ─── Helper Methods ─────────────────────────────────────────

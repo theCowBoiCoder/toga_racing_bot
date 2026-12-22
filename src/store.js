@@ -12,6 +12,7 @@ class Store {
       fs.mkdirSync(DATA_DIR, { recursive: true });
     }
     this.links = this._loadFile(LINKS_FILE);
+    this._addMissingLinkTimes();
     this.reportedRaces = this._loadFile(REPORTED_FILE);
   }
 
@@ -26,6 +27,17 @@ class Store {
     return {};
   }
 
+  /**
+   * Accounts linked before linked_at existed count as linked now, so members
+   * don't get a burst of reports for races they finished before the update.
+   */
+  _addMissingLinkTimes() {
+    const missing = Object.values(this.links).filter((link) => !link.linked_at);
+    if (missing.length === 0) return;
+    for (const link of missing) link.linked_at = new Date().toISOString();
+    this._saveFile(LINKS_FILE, this.links);
+  }
+
   _saveFile(filePath, data) {
     try {
       fs.writeFileSync(filePath, JSON.stringify(data, null, 2));
@@ -38,7 +50,10 @@ class Store {
    * Link a Discord user to an iRacing account.
    */
   link(discordUserId, custId, displayName) {
-    this.links[discordUserId] = { cust_id: custId, display_name: displayName };
+    const existing = this.links[discordUserId];
+    // Only races that start after linked_at are reported
+    const linkedAt = existing?.cust_id === custId ? existing.linked_at : new Date().toISOString();
+    this.links[discordUserId] = { cust_id: custId, display_name: displayName, linked_at: linkedAt };
     this._saveFile(LINKS_FILE, this.links);
   }
 
@@ -56,6 +71,15 @@ class Store {
    */
   getLink(discordUserId) {
     return this.links[discordUserId] || null;
+  }
+
+  /**
+   * Check if a customer number is linked to a different Discord user.
+   */
+  isLinkedToSomeoneElse(discordUserId, custId) {
+    return Object.entries(this.links).some(
+      ([userId, link]) => userId !== discordUserId && link.cust_id === custId
+    );
   }
 
   /**

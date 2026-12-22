@@ -41,7 +41,7 @@ Quick access to popular series schedules. During Week 13 (off-season), these aut
 
 Link your Discord account to your iRacing profile for quick personal commands:
 
-- `/link <name>` — Link your iRacing account (uses your display name).
+- `/link <customer number>` — Link your iRacing account. The reply is private and shows the iRacing name so you can check it.
 - `/unlink` — Remove your linked account.
 - `/mystats` — Your full driver profile (same as `/driver` but auto-fills your name).
 - `/myirating [category]` — Your iRating across all categories.
@@ -69,7 +69,7 @@ The bot runs background tasks automatically (configure via `.env`):
 - **Race Alerts** — Posts to a channel 15 minutes before popular races start (requires `ALERT_CHANNEL_ID`).
 - **Weekly Schedule** — Auto-posts the new track rotation every Tuesday (requires `SCHEDULE_CHANNEL_ID`).
 - **Special Event Alerts** — Alerts for major endurance events like Daytona 24, Spa 24, Le Mans, etc.
-- **Auto Race Reports** — When a linked member finishes a race, auto-posts a detailed report with finish position, iR/SR change, incidents, SOF, laps, and position movement (requires `RACE_REPORT_CHANNEL_ID` or falls back to `ALERT_CHANNEL_ID`).
+- **Auto Race Reports** — Every 3 minutes, posts a report for each race a linked member has finished since linking: official, hosted and league (league results only if the bot's iRacing account can view them). Shows position, split, class, lap times, iR/SR change and incidents. Races that started more than 48 hours ago are skipped. Requires `RACE_REPORT_CHANNEL_ID`, or falls back to `ALERT_CHANNEL_ID`.
 
 ## Setup
 

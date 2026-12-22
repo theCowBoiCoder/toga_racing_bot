@@ -6,10 +6,11 @@ const TOKEN_URL = 'https://oauth.iracing.com/oauth2/token';
 
 /**
  * Mask a secret with its identifier using SHA-256 + base64.
+ * iRacing requires the identifier to be trimmed and lowercased first.
  * For passwords, id = username (email). For client_secret, id = client_id.
  */
 function mask(secret, id) {
-  return crypto.createHash('sha256').update(secret + id).digest('base64');
+  return crypto.createHash('sha256').update(secret + id.trim().toLowerCase()).digest('base64');
 }
 
 class IracingAuth {
@@ -99,7 +100,9 @@ class IracingAuth {
             try {
               const json = JSON.parse(data);
               if (res.statusCode !== 200) {
-                reject(new Error(`iRacing auth failed (${res.statusCode}): ${json.error_description || json.error || data}`));
+                const error = new Error(`iRacing auth failed (${res.statusCode}): ${json.error_description || json.error || data}`);
+                error.authFailed = true;
+                reject(error);
                 return;
               }
               this.accessToken = json.access_token;

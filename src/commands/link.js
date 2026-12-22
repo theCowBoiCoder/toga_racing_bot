@@ -5,8 +5,12 @@ module.exports = {
   data: new SlashCommandBuilder()
     .setName('link')
     .setDescription('Link your Discord account to your iRacing profile')
-    .addStringOption((opt) =>
-      opt.setName('name').setDescription('Your iRacing display name').setRequired(true)
+    .addIntegerOption((opt) =>
+      opt
+        .setName('customer_number')
+        .setDescription('Your iRacing customer number, shown on your iRacing account page')
+        .setRequired(true)
+        .setMinValue(1)
     ),
 
   async execute(interaction) {
@@ -14,21 +18,26 @@ module.exports = {
 
     try {
       const api = interaction.client.iracingAPI;
-      const name = interaction.options.getString('name');
+      const custId = interaction.options.getInteger('customer_number');
 
-      const results = await api.searchDrivers(name);
-      const drivers = results?.results || results || [];
+      const info = await api.getMemberInfo(custId);
+      const driver = info?.members?.find((member) => member.cust_id === custId);
 
-      if (!Array.isArray(drivers) || drivers.length === 0) {
+      if (!driver) {
         await interaction.editReply({
-          content: `❌ No iRacing driver found matching **"${name}"**. Make sure you use your exact iRacing display name.`,
+          content: `❌ No iRacing driver has customer number **${custId}**. Check the number and try again.`,
         });
         return;
       }
 
-      const driver = drivers[0];
-      const custId = driver.cust_id;
-      const displayName = driver.display_name || name;
+      if (store.isLinkedToSomeoneElse(interaction.user.id, custId)) {
+        await interaction.editReply({
+          content: `❌ Customer number **${custId}** is already linked to another member. If it's yours, ask a staff member for help.`,
+        });
+        return;
+      }
+
+      const displayName = driver.display_name;
 
       // Save the link
       store.link(interaction.user.id, custId, displayName);
@@ -39,7 +48,7 @@ module.exports = {
         .setDescription(`Your Discord account is now linked to **${displayName}** (ID: ${custId}).`)
         .addFields(
           { name: 'You can now use', value: '`/mystats` `/myrecent` `/myirating` `/mystreak`', inline: false },
-          { name: 'Wrong account?', value: 'Run `/link` again with the correct name, or `/unlink` to remove.', inline: false }
+          { name: 'Wrong account?', value: 'Run `/link` again with the correct number, or `/unlink` to remove.', inline: false }
         )
         .setTimestamp();
 
