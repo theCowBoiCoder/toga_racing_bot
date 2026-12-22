@@ -116,6 +116,12 @@ SCHEDULE_CHANNEL_ID=channel_id_for_weekly_schedule_posts
 RACE_REPORT_CHANNEL_ID=channel_id_for_auto_race_reports
 ```
 
+#### Sharing a Discord app with the TOGA website
+
+If the Discord app has an **Interactions Endpoint URL**, Discord sends every command to that website instead of the bot. The bot detects this at startup and listens on `127.0.0.1:3021` for commands the website forwards (change the port with `INTERACTIONS_PORT`). On the website, set `RACING_BOT_INTERACTIONS_URL=http://127.0.0.1:3021/interactions`. Both must run on the same server. The bot checks Discord's signature on everything it receives.
+
+`npm run deploy` keeps commands that other programs registered on the same app.
+
 ### 4. Install & Run
 
 ```bash
