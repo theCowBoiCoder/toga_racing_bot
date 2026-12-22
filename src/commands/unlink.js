@@ -11,7 +11,7 @@ module.exports = {
 
     if (!existing) {
       await interaction.reply({
-        content: '❌ Your account is not linked. Use `/link <name>` to link it.',
+        content: '❌ Your account is not linked. Use `/link <customer number>` to link it.',
         ephemeral: true,
       });
       return;

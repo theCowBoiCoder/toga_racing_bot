@@ -6,7 +6,7 @@ const store = require('../store');
 
 function notLinkedReply() {
   return {
-    content: '❌ You haven\'t linked your iRacing account yet.\nUse `/link <your iRacing name>` first!',
+    content: '❌ You haven\'t linked your iRacing account yet.\nUse `/link <your iRacing customer number>` first!',
     ephemeral: true,
   };
 }

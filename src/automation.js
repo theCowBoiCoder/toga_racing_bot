@@ -1,7 +1,12 @@
 const { EmbedBuilder } = require('discord.js');
-const { dateWithCountdown, relativeCountdown, discordTimestamp } = require('./utils/time');
+const { relativeCountdown } = require('./utils/time');
 const { buildScheduleEmbed } = require('./utils/embeds');
+const { buildRaceReportEmbed } = require('./utils/raceReport');
 const store = require('./store');
+
+// Races that started longer ago than this are never posted, so an outage can't cause
+// a flood of old reports. Long enough for a 24 hour race.
+const MAX_REPORT_AGE_MS = 48 * 60 * 60 * 1000;
 
 // Special events to watch for (can be extended)
 const SPECIAL_EVENTS = [
@@ -29,9 +34,9 @@ class Automation {
    * Start all automation tasks.
    */
   start() {
-    if (!this.alertChannelId && !this.scheduleChannelId) {
+    if (!this.reportChannelId && !this.scheduleChannelId) {
       console.log('[Automation] No channel IDs configured, skipping automation.');
-      console.log('[Automation] Set ALERT_CHANNEL_ID and/or SCHEDULE_CHANNEL_ID in .env to enable.');
+      console.log('[Automation] Set ALERT_CHANNEL_ID, SCHEDULE_CHANNEL_ID or RACE_REPORT_CHANNEL_ID in .env to enable.');
       return;
     }
 
@@ -211,153 +216,74 @@ class Automation {
       console.error('[Automation] Special events error:', error.message);
     }
   }
+
   /**
-   * Poll linked members for new race results and auto-post reports.
+   * Poll linked members and post a report for every race they have finished.
    */
   async checkRaceReports() {
+    // A slow check must not overlap the next one, or races could be posted twice
+    if (this.checkingReports) return;
+    this.checkingReports = true;
+
     try {
-      const allLinks = store.getAllLinks();
-      const entries = Object.entries(allLinks);
+      const entries = Object.entries(store.getAllLinks());
       if (entries.length === 0) return;
 
-      const api = this.client.iracingAPI;
-      const channel = await this.client.channels.fetch(this.reportChannelId).catch(() => null);
-      if (!channel) return;
+      const channel = await this.client.channels.fetch(this.reportChannelId);
+      const results = new Map(); // shared, as several members may be in the same race
 
-      for (const [discordUserId, { cust_id: custId, display_name: displayName }] of entries) {
+      for (const [discordUserId, link] of entries) {
         try {
-          const recentData = await api.getMemberRecentRacesLive(custId);
-          const races = recentData?.races || recentData || [];
-          if (!Array.isArray(races) || races.length === 0) continue;
-
-          // Check the most recent race
-          const latest = races[0];
-          const subsessionId = latest.subsession_id;
-          if (!subsessionId) continue;
-
-          // Already reported?
-          if (store.isRaceReported(custId, subsessionId)) continue;
-
-          // Mark immediately to avoid duplicates
-          store.markRaceReported(custId, subsessionId);
-
-          // Build the report
-          const embed = this.buildRaceReportEmbed(latest, displayName, discordUserId);
-          await channel.send({ embeds: [embed] });
-
-          console.log(`[Automation] Posted race report for ${displayName} (subsession ${subsessionId})`);
+          await this.reportNewRaces(channel, discordUserId, link, results);
         } catch (err) {
-          console.error(`[Automation] Race report error for ${displayName}:`, err.message);
+          console.error(`[Automation] Race report error for ${link.display_name}:`, err.message);
+          // Repeated failed logins or requests get the bot locked out, so wait for the next check
+          if (err.authFailed || err.status === 429) return;
         }
       }
     } catch (error) {
       console.error('[Automation] Race reports poll error:', error.message);
+    } finally {
+      this.checkingReports = false;
     }
   }
 
   /**
-   * Build a race report embed from recent race data.
+   * Post reports for one member's unreported races, oldest first.
    */
-  buildRaceReportEmbed(race, displayName, discordUserId) {
-    const finishPos = race.finish_position != null ? race.finish_position + 1 : '?';
-    const startPos = race.start_position != null ? race.start_position + 1 : '?';
-    const incidents = race.incidents ?? '?';
-    const sof = race.strength_of_field ?? '?';
-    const seriesName = race.series_name || 'Unknown Series';
-    const trackName = race.track?.track_name || race.track_name || 'Unknown Track';
-    const lapsComplete = race.laps_complete || 0;
-    const lapsLed = race.laps_led || 0;
+  async reportNewRaces(channel, discordUserId, link, results) {
+    const api = this.client.iracingAPI;
+    const custId = link.cust_id;
+    const since = Math.max(Date.parse(link.linked_at), Date.now() - MAX_REPORT_AGE_MS);
 
-    // Position emoji
-    let posEmoji;
-    if (finishPos === 1) posEmoji = '🥇';
-    else if (finishPos === 2) posEmoji = '🥈';
-    else if (finishPos === 3) posEmoji = '🥉';
-    else posEmoji = `P${finishPos}`;
-
-    // iRating change
-    let irChange = '';
-    let irEmoji = '';
-    if (race.newi_rating != null && race.oldi_rating != null) {
-      const diff = race.newi_rating - race.oldi_rating;
-      irChange = diff >= 0 ? `+${diff}` : `${diff}`;
-      irEmoji = diff >= 0 ? '📈' : '📉';
+    const recent = await api.getMemberRecentRacesLive(custId);
+    const races = (recent?.races || []).map((r) => ({ id: r.subsession_id, start: r.session_start_time }));
+    try {
+      const hosted = await api.getMemberHostedRacesLive(custId, since);
+      races.push(...hosted.map((r) => ({ id: r.subsession_id, start: r.start_time })));
+    } catch (err) {
+      if (err.authFailed || err.status === 429) throw err;
+      console.error(`[Automation] Hosted race search failed for ${link.display_name}:`, err.message);
     }
 
-    // SR change
-    let srChange = '';
-    if (race.new_sub_level != null && race.old_sub_level != null) {
-      const oldSR = (race.old_sub_level / 100).toFixed(2);
-      const newSR = (race.new_sub_level / 100).toFixed(2);
-      const diff = (race.new_sub_level - race.old_sub_level) / 100;
-      const diffStr = diff >= 0 ? `+${diff.toFixed(2)}` : diff.toFixed(2);
-      srChange = `${oldSR} → ${newSR} (${diffStr})`;
+    races.sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+
+    for (const race of races) {
+      if (Date.parse(race.start) < since || store.isRaceReported(custId, race.id)) continue;
+
+      if (!results.has(race.id)) results.set(race.id, await api.getSubsessionResultLive(race.id));
+
+      // They may have used /unlink or /link while we waited on iRacing
+      if (store.getLink(discordUserId)?.cust_id !== custId) return;
+
+      // No embed means they joined the session but have no race result
+      const embed = buildRaceReportEmbed(results.get(race.id), custId, discordUserId);
+      if (embed) {
+        await channel.send({ embeds: [embed], allowedMentions: { parse: [] } });
+        console.log(`[Automation] Posted race report for ${link.display_name} (subsession ${race.id})`);
+      }
+      store.markRaceReported(custId, race.id);
     }
-
-    // Positions gained/lost
-    let posChange = '';
-    if (typeof startPos === 'number' && typeof finishPos === 'number') {
-      const diff = startPos - finishPos;
-      if (diff > 0) posChange = `⬆️ Gained ${diff} position${diff > 1 ? 's' : ''}`;
-      else if (diff < 0) posChange = `⬇️ Lost ${Math.abs(diff)} position${Math.abs(diff) > 1 ? 's' : ''}`;
-      else posChange = '➡️ Held position';
-    }
-
-    // Color based on result
-    let color = 0x95a5a6; // grey
-    if (finishPos === 1) color = 0xffd700; // gold
-    else if (finishPos <= 3) color = 0x2ecc71; // green
-    else if (finishPos <= 5) color = 0x3498db; // blue
-    else if (finishPos <= 10) color = 0xf39c12; // orange
-
-    const embed = new EmbedBuilder()
-      .setTitle(`🏁 Race Report — ${displayName}`)
-      .setColor(color)
-      .setTimestamp();
-
-    // Tag the user
-    embed.setDescription(`<@${discordUserId}> just finished a race!`);
-
-    embed.addFields(
-      { name: 'Series', value: seriesName, inline: true },
-      { name: 'Track', value: trackName, inline: true },
-      { name: '\u200B', value: '\u200B', inline: true }, // spacer
-    );
-
-    embed.addFields(
-      { name: 'Finish', value: `${posEmoji}`, inline: true },
-      { name: 'Started', value: `P${startPos}`, inline: true },
-      { name: 'Movement', value: posChange || '—', inline: true },
-    );
-
-    if (irChange) {
-      embed.addFields(
-        { name: `iRating ${irEmoji}`, value: `**${race.newi_rating}** (${irChange})`, inline: true },
-      );
-    }
-
-    if (srChange) {
-      embed.addFields(
-        { name: 'Safety Rating', value: srChange, inline: true },
-      );
-    }
-
-    embed.addFields(
-      { name: 'Incidents', value: `${incidents}x`, inline: true },
-    );
-
-    embed.addFields(
-      { name: 'SOF', value: typeof sof === 'number' ? sof.toLocaleString() : `${sof}`, inline: true },
-      { name: 'Laps', value: `${lapsComplete} completed${lapsLed > 0 ? ` • ${lapsLed} led` : ''}`, inline: true },
-    );
-
-    if (race.session_start_time) {
-      embed.addFields(
-        { name: 'Race Time', value: discordTimestamp(race.session_start_time, 'f'), inline: true },
-      );
-    }
-
-    return embed;
   }
 }
 
