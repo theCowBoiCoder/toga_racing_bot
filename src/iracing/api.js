@@ -257,12 +257,27 @@ class IracingAPI {
     const search = await this.requestLive(
       `/data/results/search_hosted?cust_id=${custId}&start_range_begin=${encodeURIComponent(begin)}`
     );
-    const chunks = search.data?.chunk_info;
-    const sessions = [];
+    return this._getChunks(search.data?.chunk_info);
+  }
+
+  /**
+   * Get every race lap for one driver, or for all of a team's drivers (uncached).
+   */
+  async getLapDataLive(subsessionId, { custId, teamId }) {
+    const who = teamId ? `team_id=${teamId}` : `cust_id=${custId}`;
+    const data = await this.requestLive(`/data/results/lap_data?subsession_id=${subsessionId}&simsession_number=0&${who}`);
+    return this._getChunks(data.chunk_info);
+  }
+
+  /**
+   * Large results are split into files. There is no chunk info when there are no rows.
+   */
+  async _getChunks(chunks) {
+    const rows = [];
     for (const file of chunks?.chunk_file_names || []) {
-      sessions.push(...(await this._get(chunks.base_download_url + file, null)));
+      rows.push(...(await this._get(chunks.base_download_url + file, null)));
     }
-    return sessions;
+    return rows;
   }
 
   /**

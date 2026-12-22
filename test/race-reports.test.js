@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const test = require('node:test');
+const { EmbedBuilder } = require('discord.js');
 
 // Keep the store in memory: tests must never touch data/
 const writes = [];
@@ -9,7 +10,7 @@ fs.writeFileSync = (file) => writes.push(file);
 const store = require('../src/store');
 const Automation = require('../src/automation');
 const link = require('../src/commands/link');
-const { buildRaceReportEmbed } = require('../src/utils/raceReport');
+const { buildRaceReportEmbed, createRaceReport } = require('../src/utils/raceReport');
 
 console.log = () => {};
 console.error = () => {};
@@ -46,6 +47,7 @@ function setup(api = {}) {
       getMemberRecentRacesLive: async () => ({ races: [] }),
       getMemberHostedRacesLive: async () => [],
       getSubsessionResultLive: async (id) => result([row({})], id),
+      getLapDataLive: async () => [],
       ...api,
     },
   };
@@ -54,13 +56,68 @@ function setup(api = {}) {
 
 test('the report shows result, class and rating changes', () => {
   const embed = buildRaceReportEmbed(result([row({ cust_id: 2, finish_position: 0 }), row({})]), 1, '42');
-  const text = [embed.description, ...embed.fields.map((field) => field.value)].join('\n');
+  const text = [embed.title, embed.description, ...embed.fields.map((field) => field.value)].join('\n');
   for (const expected of [
-    '<@42> — P9 (Quali P8) 🇬🇧', 'Draft Master @ Talladega Superspeedway*', 'Overcast • 19 °C • Wind 9 km/h E',
-    'Split: 1/3', 'Race length: 13 minutes', 'SoF: 2894', 'Laps Completed: 16', 'Best Lap: 0:49.0489',
-    'iRating: 1956 → 1997 (+41)', 'Safety Rating: A 2.51 → A 2.40 (-0.11)', 'Incident points: 4',
+    '🏁 <@42> — P9 🇬🇧', 'Qualified **P8** • ▼ 1 place\n', 'Draft Master @ Talladega Superspeedway',
+    'Overcast • 19 °C • Wind 9 km/h E', '**2** entries\n-# split 1/3', '13 min race', '**2894**', '**16**', '**0:49.0489**',
+    '**1997**  `+41`\n-# from 1956', '**A 2.40**  `-0.11`\n-# from A 2.51', '**4x**', 'Ford Mustang\n-# DraftMaster • 2 in class',
   ]) assert.ok(text.includes(expected), `missing ${expected}\n${text}`);
+  assert.equal(embed.color, 0x1a0b4c);
   assert.equal(buildRaceReportEmbed(result([row({})]), 99, '42'), null);
+});
+
+test('the report handles wins, new licences, retirements and missing ratings', () => {
+  const build = (overrides, logo) => buildRaceReportEmbed(result([row(overrides)]), 1, '42', logo);
+  const values = (embed) => embed.fields.map((field) => field.value).join('\n');
+
+  const win = build({ finish_position: 0, new_license_level: 20, old_license_level: 16, old_sub_level: 399, new_sub_level: 402 }, { logoUrl: 'https://cdn/x.png' });
+  assert.match(win.description, /🥇 .*P1/);
+  assert.match(win.description, /▲ 7 places/);
+  assert.match(values(win), /\*\*A 4\.02\*\*\n-# from B 3\.99/);
+  assert.equal(win.thumbnail.url, 'https://cdn/x.png');
+
+  const unrated = build({ oldi_rating: -1, newi_rating: -1, old_sub_level: -1, new_sub_level: -1, reason_out: 'Disconnected', best_lap_time: -1 });
+  assert.match(values(unrated), /4x\*\*\n-# Disconnected/);
+  assert.ok(!unrated.fields.some((field) => /iRating|Safety/.test(field.name)));
+  new EmbedBuilder(unrated).toJSON();
+});
+
+const lap = (number, seconds, ...events) => ({ cust_id: 1, lap_number: number, lap_time: seconds * 10000, lap_events: events });
+const text = (embed) => embed.fields.map((field) => `${field.name}: ${field.value}`).join('\n');
+
+test('pace, consistency and the incident log come from lap data', () => {
+  const laps = [
+    lap(0, -0.0001), lap(1, 60), lap(2, 50), lap(3, 49), lap(4, 49), lap(5, 50, 'car contact', 'lost control'),
+    lap(6, 70, 'pitted'), lap(7, 65), lap(8, 52, 'car contact'),
+  ];
+  const report = text(buildRaceReportEmbed(result([row({})]), 1, '42', { laps }));
+  assert.match(report, /Pace: \*\*0:50\.0000/); // laps 2-5 and 8
+  assert.match(report, /\*\*2\.45%\*\* • Fair/);
+  assert.match(report, /±0:01\.2247\*\* over 5 racing laps/);
+  assert.match(report, /Best 3-lap average \*\*0:49\.3333\*\* from L2/);
+  assert.match(report, /Car contact: L5, L8\n.*Lost control: L5/);
+});
+
+test('gap, best lap rank, laps led and points are shown when they apply', () => {
+  const winner = row({ cust_id: 2, finish_position: 0, interval: 0, best_lap_time: 480000 });
+  const second = row({ finish_position: 1, interval: 12340, best_lap_num: 5, laps_lead: 3, champ_points: 88 });
+  const report = text(buildRaceReportEmbed(result([winner, second]), 1, '42'));
+  for (const part of ['Gap to winner: **+1.234s**', 'L5 • 2nd fastest in class', 'led 3', 'Points: **88**']) assert.ok(report.includes(part), part);
+  assert.match(text(buildRaceReportEmbed(result([winner, second]), 2, '42')), /Won by: \*\*1\.234s/);
+  assert.match(text(buildRaceReportEmbed(result([winner, row({ interval: -1, laps_complete: 14 })]), 1, '42')), /\+2 laps/);
+  assert.match(text(buildRaceReportEmbed(result([row({ incidents: 0 })]), 1, '42')), /Clean race/);
+});
+
+test('lap data is asked for by team in team events, and is optional', async () => {
+  const asked = [];
+  const api = { getLapDataLive: async (id, who) => { asked.push(who); return [lap(2, 50), { ...lap(3, 90), cust_id: 7 }]; } };
+  assert.match(text(await createRaceReport(api, result([row({})]), 1, '42')), /Pace: \*\*0:50\.0000/);
+  await createRaceReport(api, result([row({ cust_id: undefined, team_id: -5, driver_results: [row({})] })]), 1, '42');
+  assert.deepEqual(asked, [{ custId: 1 }, { teamId: -5 }]);
+
+  const failing = (error) => createRaceReport({ getLapDataLive: async () => { throw error; } }, result([row({})]), 1, '42');
+  assert.ok(await failing(new Error('no lap data')));
+  await assert.rejects(failing(Object.assign(new Error('slow down'), { status: 429 })));
 });
 
 test('team events and multi-class races use the driver row and class position', () => {
