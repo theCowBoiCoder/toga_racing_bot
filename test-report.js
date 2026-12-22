@@ -9,7 +9,7 @@ const path = require('path');
 const { CDN, REST, Routes } = require('discord.js');
 const IracingAuth = require('./src/iracing/auth');
 const IracingAPI = require('./src/iracing/api');
-const { buildRaceReportEmbed } = require('./src/utils/raceReport');
+const { createRaceReport } = require('./src/utils/raceReport');
 
 const LINKS_FILE = path.join(__dirname, 'data', 'linked-accounts.json');
 
@@ -36,7 +36,7 @@ async function main() {
   races.sort((a, b) => Date.parse(b.session_start_time) - Date.parse(a.session_start_time));
 
   for (const race of races) {
-    const embed = buildRaceReportEmbed(await api.getSubsessionResultLive(race.subsession_id), custId, discordId, logo);
+    const embed = await createRaceReport(api, await api.getSubsessionResultLive(race.subsession_id), custId, discordId, logo);
     if (!embed) continue;
     await discord.post(Routes.channelMessages(channelId), {
       body: { content: '🧪 Test report from a past race', embeds: [embed], allowed_mentions: { parse: [] } },

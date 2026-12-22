@@ -1,4 +1,5 @@
 const { escapeMarkdown } = require('discord.js');
+const { lapStats } = require('./lapStats');
 
 const skies = ['☀️ Clear', '🌤️ Partly cloudy', '⛅ Mostly cloudy', '🌥️ Overcast'];
 const compass = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
@@ -9,6 +10,7 @@ const licences = ['R', 'D', 'C', 'B', 'A', 'Pro', 'Pro'];
 /** iRacing lap times are in ten-thousandths of a second; -1 means no lap. */
 function formatLap(time) {
   if (!(time > 0)) return '—';
+  time = Math.round(time);
   const minutes = Math.floor(time / 600000);
   return `${minutes}:${((time % 600000) / 10000).toFixed(4).padStart(7, '0')}`;
 }
@@ -42,6 +44,26 @@ function weatherText(weather) {
 }
 
 const stat = (name, value) => ({ name, value, inline: true });
+const section = (name, lines) => ({ name, value: lines.filter(Boolean).join('\n').slice(0, 1024) });
+const isRace = (session) => session.simsession_number === 0 && session.simsession_type_name.includes('Race');
+
+function ordinal(number) {
+  const suffix = number % 100 > 10 && number % 100 < 14 ? 'th' : { 1: 'st', 2: 'nd', 3: 'rd' }[number % 10] ?? 'th';
+  return `${number}${suffix}`;
+}
+
+const formatGap = (time) => (time < 600000 ? `${(time / 10000).toFixed(3)}s` : formatLap(time));
+
+/** Gap to the class winner, or the winning margin. Null when iRacing gives no usable gap. */
+function gapStat(row, classRows, multiClass) {
+  const key = multiClass ? 'class_interval' : 'interval';
+  const place = (item) => (multiClass ? item.finish_position_in_class : item.finish_position);
+  const [winner, second] = [...classRows].sort((a, b) => place(a) - place(b));
+  if (place(row) === 0) return second?.[key] > 0 ? stat('⏳ Won by', `**${formatGap(second[key])}**`) : null;
+  if (row[key] > 0) return stat('⏳ Gap to winner', `**+${formatGap(row[key])}**`);
+  const lapsDown = winner.laps_complete - row.laps_complete;
+  return lapsDown > 0 ? stat('⏳ Gap to winner', `**+${lapsDown} lap${lapsDown === 1 ? '' : 's'}**`) : null;
+}
 
 /** Places gained or lost against qualifying, such as "▲ 3 places". */
 function placesChanged(from, to) {
@@ -54,9 +76,8 @@ function placesChanged(from, to) {
  * Builds the report for one driver, or null if they have no race result in this session.
  * The purple is too dark to stand out as a side bar, so the logo carries it as well.
  */
-function buildRaceReportEmbed(result, custId, discordId, logoUrl) {
-  const race = result.session_results.find((session) => session.simsession_number === 0
-    && session.simsession_type_name.includes('Race'));
+function buildRaceReportEmbed(result, custId, discordId, { logoUrl, laps = [] } = {}) {
+  const race = result.session_results.find(isRace);
   const row = findDriver(race?.results, custId);
   if (!race || !row) return null;
 
@@ -65,7 +86,7 @@ function buildRaceReportEmbed(result, custId, discordId, logoUrl) {
   const qualifying = findDriver(
     result.session_results.find((session) => session.simsession_name === 'QUALIFY')?.results, custId);
   const carClass = result.car_classes?.find((item) => item.car_class_id === row.car_class_id);
-  const classEntries = race.results.filter((item) => item.car_class_id === row.car_class_id).length;
+  const classRows = race.results.filter((item) => item.car_class_id === row.car_class_id);
   const splits = result.session_splits ?? [];
   const split = splits.findIndex((item) => item.subsession_id === result.subsession_id) + 1;
   const winner = race.results.find((item) => item.finish_position === 0);
@@ -79,6 +100,8 @@ function buildRaceReportEmbed(result, custId, discordId, logoUrl) {
   const finish = position(row);
   const quali = qualifying ? position(qualifying) : null;
   const inClass = classIds.size > 1 ? ' in class' : '';
+  const fasterLaps = classRows.filter((item) => item.best_lap_time > 0 && item.best_lap_time < row.best_lap_time).length;
+  const { pace, consistency, incidents } = lapStats(laps);
 
   return {
     color: TOGA_PURPLE,
@@ -92,21 +115,60 @@ function buildRaceReportEmbed(result, custId, discordId, logoUrl) {
       `-# <t:${started}:f>${weatherText(result.weather)}`,
     ].filter(Boolean).join('\n'),
     fields: [
-      rated ? stat('📈 iRating', `**${row.newi_rating}**  \`${signed(row.newi_rating - row.oldi_rating)}\``) : null,
-      row.old_sub_level >= 0 && row.new_sub_level >= 0
-        ? stat('🛡️ Safety', `**${licence(row.new_license_level, row.new_sub_level)}**  \`${sameLicence
-          ? signed((row.new_sub_level - row.old_sub_level) / 100, 2)
-          : `was ${licence(row.old_license_level, row.old_sub_level)}`}\``)
+      rated
+        ? stat('📈 iRating', `**${row.newi_rating}**  \`${signed(row.newi_rating - row.oldi_rating)}\`\n-# from ${row.oldi_rating}`)
         : null,
-      stat('⚠️ Incidents', `**${row.incidents}x**${row.reason_out && row.reason_out !== 'Running' ? ` • ${row.reason_out}` : ''}`),
-      stat('⏱️ Best lap', `**${formatLap(row.best_lap_time)}**`),
+      row.old_sub_level >= 0 && row.new_sub_level >= 0
+        ? stat('🛡️ Safety', `**${licence(row.new_license_level, row.new_sub_level)}**${sameLicence
+          ? `  \`${signed((row.new_sub_level - row.old_sub_level) / 100, 2)}\``
+          : ''}\n-# from ${licence(row.old_license_level, row.old_sub_level)}`)
+        : null,
+      stat('⚠️ Incidents', `**${row.incidents}x**${row.reason_out && row.reason_out !== 'Running' ? `\n-# ${row.reason_out}` : ''}`),
+      stat('⏱️ Best lap', `**${formatLap(row.best_lap_time)}**${row.best_lap_time > 0
+        ? `\n-# ${row.best_lap_num > 0 ? `L${row.best_lap_num} • ` : ''}${fasterLaps ? ordinal(fasterLaps + 1) : '🟣'} fastest in class`
+        : ''}`),
       stat('🔁 Average lap', `**${formatLap(row.average_lap)}**`),
-      stat('🏎️ Laps', `**${row.laps_complete}**${minutes ? ` • ${minutes} min race` : ''}`),
-      stat('👥 Field', `${split ? `Split **${split}/${splits.length}** • ` : ''}${race.results.length} entries`),
+      pace ? stat('🎯 Pace', `**${formatLap(pace)}**\n-# without lap 1 and pit laps`) : null,
+      stat('🏎️ Laps', `**${row.laps_complete}**${row.laps_lead > 0 ? ` • led ${row.laps_lead}` : ''}${minutes ? `\n-# ${minutes} min race` : ''}`),
+      stat('👥 Field', `**${race.results.length}** entries${split ? `\n-# split ${split}/${splits.length}` : ''}`),
       stat('💪 SoF', `**${carClass?.strength_of_field || result.event_strength_of_field}**`),
-      stat('🚗 Car', `${row.car_name}\n-# ${carClass?.name ?? row.car_class_name ?? 'Unknown class'} • ${carClass?.num_entries || classEntries} in class`),
+      stat('🚗 Car', `${row.car_name}\n-# ${carClass?.name ?? row.car_class_name ?? 'Unknown class'} • ${carClass?.num_entries || classRows.length} in class`),
+      gapStat(row, classRows, classIds.size > 1),
+      row.champ_points > 0 ? stat('🏆 Points', `**${row.champ_points}**`) : null,
+      consistency ? section('📊 Consistency', [
+        `**${consistency.percent.toFixed(2)}%** • ${consistency.grade}`,
+        `Variation **±${formatLap(consistency.variation)}** over ${consistency.laps} racing laps`,
+        consistency.bestThree
+          ? `Best 3-lap average **${formatLap(consistency.bestThree.average)}** from L${consistency.bestThree.from}`
+          : null,
+      ]) : null,
+      incidents.length || row.incidents === 0
+        ? section('🚧 Incident log', row.incidents === 0
+          ? ['✨ Clean race, no incident points']
+          : incidents.map((incident) => `${incident.label}: ${incident.laps.join(', ')}`))
+        : null,
     ].filter(Boolean),
   };
 }
 
-module.exports = { buildRaceReportEmbed, formatLap };
+/**
+ * Builds the report including lap-by-lap statistics. Those are extras, so if iRacing
+ * can't supply them the report goes out without them.
+ */
+async function createRaceReport(api, result, custId, discordId, logoUrl) {
+  const rows = result.session_results.find(isRace)?.results;
+  if (!findDriver(rows, custId)) return null;
+
+  const team = rows.find((row) => row.driver_results?.some((driver) => driver.cust_id === custId));
+  let laps = [];
+  try {
+    laps = await api.getLapDataLive(result.subsession_id, team ? { teamId: team.team_id } : { custId });
+    laps = laps.filter((lap) => lap.cust_id === custId); // a team's laps include every driver
+  } catch (error) {
+    if (error.authFailed || error.status === 429) throw error;
+    console.error(`[Race report] No lap data for subsession ${result.subsession_id}:`, error.message);
+  }
+  return buildRaceReportEmbed(result, custId, discordId, { logoUrl, laps });
+}
+
+module.exports = { buildRaceReportEmbed, createRaceReport, formatLap };

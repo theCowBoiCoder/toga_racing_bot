@@ -69,7 +69,7 @@ The bot runs background tasks automatically (configure via `.env`):
 - **Race Alerts** — Posts to a channel 15 minutes before popular races start (requires `ALERT_CHANNEL_ID`).
 - **Weekly Schedule** — Auto-posts the new track rotation every Tuesday (requires `SCHEDULE_CHANNEL_ID`).
 - **Special Event Alerts** — Alerts for major endurance events like Daytona 24, Spa 24, Le Mans, etc.
-- **Auto Race Reports** — Every 3 minutes, posts a report for each race a linked member has finished since linking: official, hosted and league (league results only if the bot's iRacing account can view them). Shows position, split, class, lap times, iR/SR change and incidents. Races that started more than 48 hours ago are skipped. Requires `RACE_REPORT_CHANNEL_ID`, or falls back to `ALERT_CHANNEL_ID`. To see how a report looks, run `npm run test-report -- <customer number>`: it posts a linked member's latest race, marked as a test.
+- **Auto Race Reports** — Every 3 minutes, posts a report for each race a linked member has finished since linking: official, hosted and league (league results only if the bot's iRacing account can view them). Shows position, split, class, lap times, pace, consistency, iR/SR change and which laps had incidents. Pace is the average of the racing laps, leaving out lap 1, pit stops and laps out of the pits; consistency is how much those laps vary, as a percentage of pace. Races that started more than 48 hours ago are skipped. Requires `RACE_REPORT_CHANNEL_ID`, or falls back to `ALERT_CHANNEL_ID`. To see how a report looks, run `npm run test-report -- <customer number>`: it posts a linked member's latest race, marked as a test.
 
 ## Setup
 
