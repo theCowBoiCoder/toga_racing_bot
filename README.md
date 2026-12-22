@@ -143,9 +143,9 @@ pm2 startup             # Enable PM2 to start on boot
 Useful PM2 commands:
 
 ```bash
-pm2 logs iracing-bot    # View logs
-pm2 restart iracing-bot # Restart
-pm2 stop iracing-bot    # Stop
+pm2 logs toga_racing_bot    # View logs
+pm2 restart toga_racing_bot # Restart
+pm2 stop toga_racing_bot    # Stop
 pm2 status              # Check status
 ```
 
@@ -166,7 +166,7 @@ If not set, commands register globally (takes up to 1 hour).
 git pull
 npm install
 npm run deploy          # Only needed if new commands were added
-pm2 restart iracing-bot
+pm2 restart toga_racing_bot
 ```
 
 ## Architecture

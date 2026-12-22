@@ -1,7 +1,7 @@
 module.exports = {
   apps: [
     {
-      name: 'iracing-bot',
+      name: 'toga_racing_bot',
       script: 'src/index.js',
       watch: false,
       max_memory_restart: '256M',
