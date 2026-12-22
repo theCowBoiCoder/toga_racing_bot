@@ -1,0 +1,135 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const test = require('node:test');
+
+// Keep everything in memory: tests must never touch data/
+fs.writeFileSync = () => {};
+
+const { ActionRowBuilder, EmbedBuilder } = require('discord.js');
+const store = require('../src/store');
+const lapRecords = require('../src/lapRecords');
+const records = require('../src/commands/records');
+const Automation = require('../src/automation');
+
+console.log = () => {};
+console.error = () => {};
+
+const HOUR = 60 * 60 * 1000;
+const row = (custId, time, more) => ({
+  cust_id: custId, best_lap_time: time, best_qual_lap_time: -1, car_name: 'Porsche 963 GTP', car_class_id: 1,
+  car_class_short_name: 'GTP', finish_position: 0, finish_position_in_class: 0, laps_complete: 9, average_lap: time,
+  oldi_rating: -1, newi_rating: -1, old_sub_level: -1, new_sub_level: -1, incidents: 0, ...more,
+});
+const result = (id, rows, more) => ({
+  subsession_id: id, series_name: 'IMSA', start_time: '2026-12-22T18:00:00Z', event_strength_of_field: 1000,
+  track: { track_id: 7, track_name: 'Circuit Paul Ricard', config_name: 'Grand Prix' },
+  session_results: [{ simsession_number: 0, simsession_name: 'RACE', simsession_type_name: 'Race', results: rows }], ...more,
+});
+
+/** Members 1 and 2 are linked an hour ago; `races` lists [id, hours from now, result] for each member. */
+function setup(races, { recordChannel } = {}) {
+  store.links = {};
+  store.reportedRaces = {};
+  lapRecords.data = { boards: {}, seeded: [] };
+  for (const custId of Object.keys(races).map(Number)) {
+    store.links[`d${custId}`] = { cust_id: custId, display_name: `Driver ${custId}`, linked_at: new Date(Date.now() - HOUR).toISOString() };
+  }
+  const posts = { reports: [], records: [] };
+  const all = Object.values(races).flat();
+  const automation = new Automation({
+    channels: { fetch: async (id) => recordChannel?.(id) ?? { send: async (message) => posts[id].push(message) } },
+    iracingAPI: {
+      getMemberRecentRacesLive: async (custId) => ({
+        races: races[custId].map(([id, hours]) => ({ subsession_id: id, session_start_time: new Date(Date.now() + hours * HOUR).toISOString() })),
+      }),
+      getMemberHostedRacesLive: async () => [],
+      getSubsessionResultLive: async (id) => all.find((race) => race[0] === id)[2],
+      getLapDataLive: async () => [],
+    },
+  });
+  automation.reportChannelId = 'reports';
+  automation.recordChannelId = 'records';
+  return { automation, posts };
+}
+
+test('new and improved records are announced once, slower laps are not', async () => {
+  const { automation, posts } = setup({
+    1: [[10, 0, result(10, [row(1, 1124050)])], [11, 0.1, result(11, [row(1, 1123410)])], [12, 0.2, result(12, [row(1, 1130000)])]],
+    2: [[13, 0.3, result(13, [row(2, 1123405)])]], // the same time once shown in milliseconds, so not a new record
+  });
+  await automation.checkRaceReports();
+  await automation.checkRaceReports();
+
+  assert.equal(posts.reports.length, 4);
+  assert.equal(posts.records.length, 2);
+  const [first, improved] = posts.records.map((post) => new EmbedBuilder(post.embeds[0]).toJSON());
+  assert.match(first.title, /New team lap record/);
+  assert.match(first.description, /Circuit Paul Ricard - Grand Prix\n.*GTP\n.*Porsche 963 GTP\n\n\*\*New:\*\* `01:52\.405` – \*\*Driver 1\*\*/);
+  assert.match(improved.title, /Improved/);
+  assert.match(improved.description, /Old:\*\* `01:52\.405` – \*\*Driver 1\*\*\n\*\*New:\*\* `01:52\.341` \(-0\.064s\) – \*\*Driver 1/);
+  assert.ok(ActionRowBuilder.from(posts.records[0].components[0]).toJSON().components[0].custom_id.startsWith('laprank:7-gtp'));
+});
+
+test('races from before linking set the starting records quietly, once', async () => {
+  const { automation, posts } = setup({ 1: [[10, -5, result(10, [row(1, 1120000)])], [11, 0, result(11, [row(1, 1110000)])]] });
+  await automation.checkRaceReports();
+  assert.equal(posts.records.length, 1);
+  assert.match(posts.records[0].embeds[0].description, /Old:\*\* `01:52\.000`/);
+  assert.deepEqual(lapRecords.data.seeded, [1]);
+});
+
+test('a problem with the records channel does not hold up race reports or lose the lap', async () => {
+  const { automation, posts } = setup({ 1: [[10, 0, result(10, [row(1, 1124050)])]] }, {
+    recordChannel: (id) => (id === 'records' ? { send: async () => { throw new Error('Missing Access'); } } : null),
+  });
+  await automation.checkRaceReports();
+  assert.equal(posts.reports.length, 1);
+  assert.equal(lapRecords.search().length, 1);
+});
+
+test('the best lap can come from any session, and classes and layouts are kept apart', () => {
+  const qualifying = { simsession_number: -1, simsession_name: 'QUALIFY', simsession_type_name: 'Lone Qualifying', results: [row(1, -1, { best_qual_lap_time: 1100000 })] };
+  const base = result(1, [row(1, 1124050)]);
+  const lap = lapRecords.findBestLap({ ...base, session_results: [qualifying, ...base.session_results] }, 1);
+  assert.equal(lap.time, 110000);
+  assert.equal(lap.session, 'Qualifying');
+  assert.equal(lapRecords.findBestLap(result(1, [row(1, -1)]), 1), null);
+
+  const team = result(1, [{ team_id: -5, best_lap_time: 1000000, driver_results: [row(1, 1124050), row(2, 1000000)] }]);
+  assert.equal(lapRecords.findBestLap(team, 1).time, 112405);
+
+  setup({});
+  const add = (more, track) => lapRecords.add(1, 'A', lapRecords.findBestLap(result(1, [row(1, 1124050, more)], track), 1));
+  add({}); add({ car_class_short_name: 'GTP Class' }); // the same class
+  add({ car_class_short_name: 'GT3' });
+  add({ car_class_short_name: 'Hosted All Cars Class', car_name: 'Mazda MX-5' });
+  add({}, { track: { track_id: 8, track_name: 'Circuit Paul Ricard', config_name: 'Club' } });
+  assert.equal(lapRecords.search().length, 4);
+  assert.equal(lapRecords.search('mazda').length, 1);
+});
+
+test('/records and the ranking button reply privately', async () => {
+  setup({});
+  const replies = [];
+  const interaction = (more) => ({ client: {}, reply: async (message) => replies.push(message), ...more });
+  const run = (search) => records.execute(interaction({ options: { getString: () => search } }));
+
+  await run(null);
+  assert.match(replies.pop().content, /no team lap records yet/);
+
+  const add = (custId, time, id) => lapRecords.add(custId, `Driver ${custId}`, lapRecords.findBestLap(
+    result(1, [row(custId, time)], { track: { track_id: id, track_name: `Track ${id}`, config_name: 'N/A' } }), custId));
+  add(1, 1124050, 7); add(2, 1123410, 7);
+  await records.button(interaction({ customId: 'laprank:7-gtp' }));
+  assert.match(replies.at(-1).embeds[0].description, /🥇 `01:52\.341` – \*\*Driver 2\*\*[^]*🥈 `01:52\.405` \+0\.064s – \*\*Driver 1/);
+  await records.button(interaction({ customId: 'laprank:gone' }));
+  assert.match(replies.at(-1).content, /no longer exists/);
+
+  for (let id = 100; id < 250; id++) add(1, 1000000, id);
+  await run(null);
+  const { description } = new EmbedBuilder(replies.at(-1).embeds[0]).toJSON();
+  assert.match(description, /…and \d+ more/);
+  await run('track 7');
+  assert.match(replies.at(-1).embeds[0].title, /Track 7/);
+  assert.ok(replies.every((message) => message.flags === 64));
+});

@@ -49,6 +49,10 @@ Link your Discord account to your iRacing profile for quick personal commands:
 - `/myrecent` — Your recent races.
 - `/mystreak` — Your win/podium streaks.
 
+### Team Lap Records
+
+- `/records [search]` — Fastest lap by any linked member for each track and class. If one board matches, shows its full ranking.
+
 ### Season & Results
 
 - `/standings <series>` — Season standings for a series.
@@ -71,6 +75,7 @@ The bot runs background tasks automatically (configure via `.env`):
 - **Weekly Schedule** — Auto-posts the new track rotation every Tuesday (requires `SCHEDULE_CHANNEL_ID`).
 - **Special Event Alerts** — Alerts for major endurance events like Daytona 24, Spa 24, Le Mans, etc.
 - **Auto Race Reports** — Every 3 minutes, posts a report for each race a linked member has finished since linking: official, hosted and league (league results only if the bot's iRacing account can view them). Shows position, split, class, lap times, pace, consistency, iR/SR change and which laps had incidents. Pace is the average of the racing laps, leaving out lap 1, pit stops and laps out of the pits; consistency is how much those laps vary, as a percentage of pace. Races that started more than 48 hours ago are skipped. Requires `RACE_REPORT_CHANNEL_ID`, or falls back to `ALERT_CHANNEL_ID`. To see how a report looks, run `npm run test-report -- <customer number>`: it posts a linked member's latest race, marked as a test.
+- **Team Lap Records** — Posts when a linked member sets or beats the team's fastest lap for a track layout and class (requires `LAP_RECORD_CHANNEL_ID`). Counts practice, qualifying and race laps in the sessions the bot reports on, not test drives or open practice. A member's recent official races are added quietly as a starting point. Hosted sessions that put all cars in one class are ranked by car instead.
 
 ## Setup
 
@@ -115,6 +120,7 @@ IRACING_CLIENT_SECRET=your_iracing_oauth_client_secret
 ALERT_CHANNEL_ID=channel_id_for_race_alerts
 SCHEDULE_CHANNEL_ID=channel_id_for_weekly_schedule_posts
 RACE_REPORT_CHANNEL_ID=channel_id_for_auto_race_reports
+LAP_RECORD_CHANNEL_ID=channel_id_for_team_lap_records
 ```
 
 #### Sharing a Discord app with the TOGA website

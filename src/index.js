@@ -25,6 +25,7 @@ const laptimes = require('./commands/laptimes');
 const link = require('./commands/link');
 const unlink = require('./commands/unlink');
 const linked = require('./commands/linked');
+const records = require('./commands/records');
 const buildMyCommands = require('./commands/my');
 const buildShortcutCommands = require('./commands/shortcuts');
 const Automation = require('./automation');
@@ -81,7 +82,7 @@ for (const cmd of coreCommands) {
 }
 
 // Account linking commands
-const accountCommands = [link, unlink, linked];
+const accountCommands = [link, unlink, linked, records];
 for (const cmd of accountCommands) {
   client.commands.set(cmd.data.name, cmd);
 }
@@ -114,6 +115,10 @@ client.once(Events.ClientReady, (readyClient) => {
 });
 
 client.on(Events.InteractionCreate, async (interaction) => {
+  if (interaction.isButton() && records.handlesButton(interaction.customId)) {
+    await records.button(interaction).catch((error) => console.error('[Lap records] Button failed:', error));
+    return;
+  }
   if (!interaction.isChatInputCommand()) return;
 
   const command = client.commands.get(interaction.commandName);

@@ -8,7 +8,7 @@
     "deploy": "node src/deploy-commands.js",
     "dev": "node --watch src/index.js",
     "test-report": "node test-report.js",
-    "test": "node --test test/race-reports.test.js test/forwarded-interactions.test.js test/iracing-auth.test.js"
+    "test": "node --test test/race-reports.test.js test/forwarded-interactions.test.js test/iracing-auth.test.js test/lap-records.test.js"
   },
   "dependencies": {
     "discord.js": "^14.16.0",
