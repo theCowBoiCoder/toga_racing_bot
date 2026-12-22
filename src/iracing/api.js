@@ -17,10 +17,8 @@ class IracingAPI {
     const cached = this.cache.get(path);
     if (cached) return cached;
 
-    const token = await this.auth.getToken();
-
     // Step 1: Hit the /data endpoint to get the signed URL
-    const meta = await this._get(`${API_BASE}${path}`, token);
+    const meta = await this._getAuthed(path);
 
     // Some endpoints return data directly, others return a link
     let data;
@@ -32,6 +30,21 @@ class IracingAPI {
 
     this.cache.set(path, data);
     return data;
+  }
+
+  /**
+   * GET a Data API path, renewing the session once if iRacing has ended it early.
+   */
+  async _getAuthed(path) {
+    const url = `${API_BASE}${path}`;
+    const token = await this.auth.getToken();
+    try {
+      return await this._get(url, token);
+    } catch (error) {
+      if (error.status !== 401) throw error;
+      this.auth.invalidate(token);
+      return this._get(url, await this.auth.getToken());
+    }
   }
 
   /**
@@ -61,13 +74,6 @@ class IracingAPI {
         res.on('data', (chunk) => (body += chunk));
         res.on('end', () => {
           try {
-            if (res.statusCode === 401) {
-              // Token expired, clear it so next call re-auths
-              this.auth.accessToken = null;
-              this.auth.tokenExpiry = null;
-              reject(new Error('iRacing API: Unauthorized (token expired)'));
-              return;
-            }
             if (res.statusCode !== 200) {
               const error = new Error(`iRacing API error (${res.statusCode}): ${body.substring(0, 200)}`);
               error.status = res.statusCode;
@@ -231,8 +237,7 @@ class IracingAPI {
    * Same as request(), but uncached. Used for polling.
    */
   async requestLive(path) {
-    const token = await this.auth.getToken();
-    const meta = await this._get(`${API_BASE}${path}`, token);
+    const meta = await this._getAuthed(path);
     if (meta.link) return this._get(meta.link, null);
     return meta;
   }

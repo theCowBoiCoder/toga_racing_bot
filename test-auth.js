@@ -18,8 +18,8 @@ async function main() {
   });
 
   try {
-    const token = await auth.getToken();
-    console.log('✅ Auth success! Got access token (first 20 chars):', token.substring(0, 20) + '...');
+    await auth.getToken();
+    console.log('✅ Auth success!');
 
     // Quick API test — fetch series list
     const api = new IracingAPI(auth);
