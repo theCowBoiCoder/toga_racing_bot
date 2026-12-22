@@ -2,32 +2,95 @@ const { Routes } = require('discord.js');
 const lapRecords = require('./lapRecords');
 const store = require('./store');
 
-const ROLE_CLASSES = ['GT3', 'GT4', 'GTP', 'LMP2'];
-// Track name, the name used in roles, and the usual layout, which roles leave out
-const MAJOR_TRACKS = [
-  [/^Circuit de Spa-/, 'Spa', 'Grand Prix Pits'],
-  [/^Circuit des 24 Heures/, 'Le Mans', '24 Heures du Mans'],
-  [/^Daytona International/, 'Daytona', 'Road Course'],
-  [/^Nürburgring Combined/, 'Nürburgring', 'Gesamtstrecke 24h'],
-  [/^Nürburgring Nordschleife/, 'Nordschleife', 'Industriefahrten'],
-  [/^Nürburgring Grand-Prix/, 'Nürburgring GP', 'Grand Prix'],
-  [/^Sebring International/, 'Sebring', 'International'],
-  [/^Mount Panorama/, 'Bathurst', null],
-  [/^Road Atlanta/, 'Road Atlanta', 'Full Course'],
-  [/^Watkins Glen/, 'Watkins Glen', 'Boot'],
-  [/^Autodromo Nazionale Monza/, 'Monza', 'Grand Prix'],
-  [/^Suzuka International/, 'Suzuka', 'Grand Prix'],
-  [/^Silverstone Circuit/, 'Silverstone', 'Grand Prix'],
-  [/^Road America/, 'Road America', 'Full Course'],
-];
+const ENDURANCE = 'endurance';
+const GRAND_PRIX = 'grand prix';
+const OVAL = 'oval';
+
+// Which kinds of major track each class has roles for
+const ROLE_CLASSES = {
+  GT3: [ENDURANCE], GT4: [ENDURANCE], GTP: [ENDURANCE], LMP2: [ENDURANCE],
+
+  'F1 W12': [ENDURANCE, GRAND_PRIX], 'F1 W13': [ENDURANCE, GRAND_PRIX], 'F1 MP4-30': [ENDURANCE, GRAND_PRIX],
+  'F1 FW31': [ENDURANCE, GRAND_PRIX], 'iR-01': [ENDURANCE, GRAND_PRIX],
+  'Super Formula': [ENDURANCE, GRAND_PRIX], 'Super Formula Lights': [ENDURANCE, GRAND_PRIX],
+  F3: [ENDURANCE, GRAND_PRIX], F4: [ENDURANCE, GRAND_PRIX],
+  FF1600: [ENDURANCE, GRAND_PRIX], 'Formula Vee': [ENDURANCE, GRAND_PRIX],
+  IndyCar: [ENDURANCE, GRAND_PRIX, OVAL], 'Indy NXT': [ENDURANCE, GRAND_PRIX, OVAL],
+
+  'NASCAR Cup': [OVAL], 'NASCAR Xfinity': [OVAL], 'NASCAR Trucks': [OVAL], ARCA: [OVAL],
+};
+
+// Track name, the name used in roles, and the usual layout, which roles leave out.
+// List each track once, so that two layouts can never share a role name.
+const MAJOR_TRACKS = {
+  [ENDURANCE]: [
+    [/^Circuit de Spa-/, 'Spa', 'Grand Prix Pits'],
+    [/^Circuit des 24 Heures/, 'Le Mans', '24 Heures du Mans'],
+    [/^Daytona International/, 'Daytona', 'Road Course'],
+    [/^Nürburgring Combined/, 'Nürburgring', 'Gesamtstrecke 24h'],
+    [/^Nürburgring Nordschleife/, 'Nordschleife', 'Industriefahrten'],
+    [/^Nürburgring Grand-Prix/, 'Nürburgring GP', 'Grand Prix'],
+    [/^Sebring International/, 'Sebring', 'International'],
+    [/^Mount Panorama/, 'Bathurst', null],
+    [/^Road Atlanta/, 'Road Atlanta', 'Full Course'],
+    [/^Watkins Glen/, 'Watkins Glen', 'Boot'],
+    [/^Autodromo Nazionale Monza/, 'Monza', 'Grand Prix'],
+    [/^Suzuka International/, 'Suzuka', 'Grand Prix'],
+    [/^Silverstone Circuit/, 'Silverstone', 'Grand Prix'],
+    [/^Road America/, 'Road America', 'Full Course'],
+  ],
+  [GRAND_PRIX]: [
+    [/^Autódromo José Carlos Pace/, 'Interlagos', 'Grand Prix'],
+    [/^Circuit of the Americas/, 'COTA', 'Grand Prix'],
+    [/^Circuit Gilles Villeneuve/, 'Montreal', null],
+    [/^Circuit de Barcelona/, 'Barcelona', 'Grand Prix'],
+    [/^Circuit Zandvoort/, 'Zandvoort', 'Grand Prix'],
+    [/^Red Bull Ring/, 'Red Bull Ring', 'Grand Prix'],
+    [/^Hungaroring/, 'Hungaroring', null],
+    [/^Autodromo Internazionale Enzo/, 'Imola', 'Grand Prix'],
+    [/^Hockenheimring/, 'Hockenheim', 'Grand Prix'],
+    [/^Miami International Autodrome/, 'Miami', 'Grand Prix'],
+    [/^Autódromo Hermanos Rodríguez/, 'Mexico City', 'Grand Prix'],
+    [/^Fuji International/, 'Fuji', 'Grand Prix'],
+    [/^WeatherTech Raceway/, 'Laguna Seca', 'Full Course'],
+    [/^Long Beach/, 'Long Beach', null],
+  ],
+  [OVAL]: [
+    [/^Indianapolis Motor Speedway/, 'Indianapolis', 'Open Wheel Oval'],
+    [/^Talladega/, 'Talladega', null],
+    [/^Charlotte Motor Speedway/, 'Charlotte', 'Oval'],
+    [/^Bristol/, 'Bristol', 'Single Pit Roads'],
+    [/^Martinsville/, 'Martinsville', null],
+    [/^Darlington/, 'Darlington', null],
+    [/^Las Vegas Motor Speedway/, 'Las Vegas', 'Oval'],
+    [/^Phoenix/, 'Phoenix', 'Oval w/open dogleg'],
+    [/^Homestead/, 'Homestead', 'Oval'],
+    [/Speedway \(Atlanta\)|^Atlanta Motor Speedway/, 'Atlanta', 'Oval'],
+    [/^Texas Motor Speedway/, 'Texas', 'Oval'],
+    [/^Michigan International/, 'Michigan', null],
+    [/^Pocono/, 'Pocono', null],
+    [/^Richmond/, 'Richmond', null],
+    [/^Dover/, 'Dover', null],
+    [/^Nashville Superspeedway/, 'Nashville', null],
+    [/^Kansas Speedway/, 'Kansas', 'Oval'],
+    [/^Iowa Speedway/, 'Iowa', 'Oval'],
+    [/^World Wide Technology Raceway/, 'Gateway', 'Oval'],
+    [/^New Hampshire/, 'New Hampshire', 'Oval'],
+    [/^North Wilkesboro/, 'North Wilkesboro', 'Oval'],
+  ],
+};
+// Major for ovals as well; its oval roles end in "(Oval)", as the road course has the plain name
+MAJOR_TRACKS[OVAL].push(MAJOR_TRACKS[ENDURANCE].find(([, label]) => label === 'Daytona'));
+
 const RETRY_MS = 15 * 60 * 1000;
 const UNKNOWN_ROLE = 10011;
 const REASON = 'TOGA lap record';
 
 /** The role name for a board, or null if its track or class has no role. */
 function roleName(board) {
-  const track = MAJOR_TRACKS.find(([pattern]) => pattern.test(board.trackName));
-  if (!track || !ROLE_CLASSES.includes(board.className)) return null;
+  const tracks = (ROLE_CLASSES[board.className] ?? []).flatMap((kind) => MAJOR_TRACKS[kind]);
+  const track = tracks.find(([pattern]) => pattern.test(board.trackName));
+  if (!track) return null;
   const [, label, usualLayout] = track;
   const layout = board.layout && board.layout !== usualLayout ? ` (${board.layout})` : '';
   return `👑 ${label} ${board.className}${layout}`.slice(0, 100);
