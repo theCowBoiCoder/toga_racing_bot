@@ -212,3 +212,42 @@ test('only major tracks and classes have roles', () => {
   assert.equal(name('[Legacy] Silverstone Circuit - 2008', 'Grand Prix'), null);
   assert.equal(name('Road America', 'Full Course', 'MX-5'), null);
 });
+
+test('oval and formula cars have roles at their own major tracks', () => {
+  const role = (car, trackName, layout) => {
+    const lap = lapRecords.findBestLap(result(1, [row(1, 500000, { car_name: car, car_class_short_name: 'Hosted All Cars' })],
+      { track: { track_id: 1, track_name: trackName, config_name: layout } }), 1);
+    return roleName(lap);
+  };
+  const cup = 'NASCAR Cup Series Next Gen Ford Mustang';
+  const w13 = 'Mercedes-AMG W13 E Performance';
+  assert.equal(role(cup, 'Talladega Superspeedway'), '👑 Talladega NASCAR Cup');
+  assert.equal(role(cup, 'Daytona International Speedway', 'Oval'), '👑 Daytona NASCAR Cup (Oval)');
+  assert.equal(role('NASCAR Truck Ford F150', 'Charlotte Motor Speedway ', 'Oval'), '👑 Charlotte NASCAR Trucks');
+  assert.equal(role('NASCAR XFINITY Toyota Supra', 'Darlington Raceway'), '👑 Darlington NASCAR Xfinity');
+  assert.equal(role(cup, 'Hungaroring'), null);
+  assert.equal(role(w13, 'Autódromo José Carlos Pace', 'Grand Prix'), '👑 Interlagos F1 W13');
+  assert.equal(role(w13, 'Circuit de Spa-Francorchamps', 'Grand Prix Pits'), '👑 Spa F1 W13');
+  assert.equal(role(w13, 'Talladega Superspeedway'), null);
+  assert.equal(role('Super Formula SF23 - Honda', 'Suzuka International Racing Course', 'Grand Prix'), '👑 Suzuka Super Formula');
+  assert.equal(role('Dallara IR18', 'Indianapolis Motor Speedway', 'Open Wheel Oval'), '👑 Indianapolis IndyCar');
+  assert.equal(role('Dallara IR18', 'Long Beach Street Circuit'), '👑 Long Beach IndyCar');
+  assert.equal(role('BMW M4 GT3 EVO', 'Hungaroring'), null);
+});
+
+test('laps saved under older class names move to the class used now', () => {
+  const lap = (time, car) => ({ driver: 'A', time, car });
+  const mustang = 'NASCAR Cup Series Next Gen Ford Mustang';
+  const boards = lapRecords.regroup({
+    '116-nascar2022ng': { track: 'Talladega', className: 'NASCAR 2022 NG', drivers: { 1: lap(50000, mustang), 2: lap(49000, mustang) } },
+    '116-mustangngc': { track: 'Talladega', className: 'Mustang NGC', drivers: { 1: lap(48000, mustang) } },
+    '523-gt3': { track: 'Spa', className: 'GT3', roleId: 'r1', roleHolder: 'd1', drivers: { 1: lap(140000, 'BMW M4 GT3 EVO') } },
+    '7-mx5': { track: 'Lime Rock', className: 'MX-5', drivers: { 1: lap(60000, 'Mazda MX-5') } },
+  });
+  assert.deepEqual(Object.keys(boards).sort(), ['116-nascarcup', '523-gt3', '7-mx5']);
+  assert.equal(boards['116-nascarcup'].className, 'NASCAR Cup');
+  assert.equal(boards['116-nascarcup'].drivers[1].time, 48000);
+  assert.equal(boards['116-nascarcup'].drivers[2].time, 49000);
+  assert.equal(boards['523-gt3'].roleHolder, 'd1');
+  assert.deepEqual(lapRecords.regroup(boards), boards);
+});

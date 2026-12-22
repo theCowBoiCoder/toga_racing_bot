@@ -15,19 +15,41 @@ function findDriver(rows, custId) {
   return null;
 }
 
+const CAR_CLASSES = [
+  [/^(?!.*Cup).*GT3/i, 'GT3'],
+  [/GT4/i, 'GT4'],
+  [/^(?!Nissan).*GTP/i, 'GTP'],
+  [/Dallara P217/i, 'LMP2'],
+  [/^NASCAR Cup Series Next Gen/i, 'NASCAR Cup'],
+  [/^NASCAR Cup Series/i, 'NASCAR Cup Gen 6'],
+  [/^NASCAR (XFINITY|O'Reilly)/i, 'NASCAR Xfinity'],
+  [/^NASCAR Truck/i, 'NASCAR Trucks'],
+  [/^ARCA /, 'ARCA'],
+  [/^Mercedes-AMG W12/, 'F1 W12'],
+  [/^Mercedes-AMG W13/, 'F1 W13'],
+  [/^McLaren MP4-30/, 'F1 MP4-30'],
+  [/^Williams-Toyota FW31/, 'F1 FW31'],
+  [/^Dallara IR18/, 'IndyCar'],
+  [/^Dallara IL-15/, 'Indy NXT'],
+  [/^Dallara iR-01/, 'iR-01'],
+  [/^Super Formula Lights/, 'Super Formula Lights'],
+  [/^Super Formula SF/, 'Super Formula'],
+  [/^Dallara F3/, 'F3'],
+  [/^FIA F4/, 'F4'],
+  [/^Ray FF1600/, 'FF1600'],
+  [/^Formula Vee/, 'Formula Vee'],
+];
+
 /**
  * iRacing names the same class differently in each series (GT3 Class, IMSA GT3, NECGT324)
  * and uses the car's name in single-make series, so the main classes go by the car.
  */
-function className(row) {
-  const car = row.car_name || '';
-  const name = row.car_class_short_name || row.car_class_name || '';
-  if (/GT3/i.test(car) && !/Cup/i.test(car)) return 'GT3';
-  if (/GT4/i.test(car)) return 'GT4';
-  if (/Dallara P217/i.test(car)) return 'LMP2';
-  if ((/GTP/i.test(car) || name === 'GTP') && !/Nissan/i.test(car)) return 'GTP';
+function className(car, iracingClass) {
+  const known = CAR_CLASSES.find(([pattern]) => pattern.test(car));
+  if (known) return known[1];
+  if (iracingClass === 'GTP') return 'GTP';
   // Hosted sessions can put every car in one class, which would mix up unlike cars
-  return !name || /all cars/i.test(name) ? car : name;
+  return !iracingClass || /all cars/i.test(iracingClass) ? car : iracingClass;
 }
 
 /**
@@ -42,7 +64,12 @@ function findBestLap(result, custId) {
     const sessionName = sessionNames[session.simsession_name] ?? session.simsession_type_name;
     for (const [time, label] of [[row.best_lap_time, sessionName], [row.best_qual_lap_time, 'Qualifying']]) {
       if (time > 0 && (!best || Math.round(time / 10) < best.time)) {
-        best = { time: Math.round(time / 10), session: label, car: row.car_name, className: className(row) };
+        best = {
+          time: Math.round(time / 10),
+          session: label,
+          car: row.car_name,
+          className: className(row.car_name || '', row.car_class_short_name || row.car_class_name || ''),
+        };
       }
     }
   }
@@ -62,10 +89,26 @@ function findBestLap(result, custId) {
 
 const boardKey = (lap) => `${lap.trackId}-${lap.className.toLowerCase().replace(/\bclass\b/g, '').replace(/[^a-z0-9]+/g, '')}`.slice(0, 80);
 
+/** Move laps saved under an older class name, such as "NASCAR 2022 NG", to the class used now. */
+function regroup(boards) {
+  const regrouped = {};
+  for (const [oldKey, { drivers, roleId, roleHolder, ...details }] of Object.entries(boards)) {
+    for (const [custId, lap] of Object.entries(drivers)) {
+      const name = className(lap.car, details.className);
+      const key = boardKey({ trackId: oldKey.split('-')[0], className: name });
+      const board = (regrouped[key] ??= { ...details, className: name, drivers: {} });
+      if (key === oldKey && roleId) Object.assign(board, { roleId, roleHolder });
+      if (!board.drivers[custId] || lap.time < board.drivers[custId].time) board.drivers[custId] = lap;
+    }
+  }
+  return regrouped;
+}
+
 /** Each linked member's best lap for every track and class. The fastest is the team record. */
 class LapRecords {
   constructor() {
     this.data = this._load();
+    this.data.boards = regroup(this.data.boards);
   }
 
   _load() {
@@ -138,3 +181,4 @@ class LapRecords {
 
 module.exports = new LapRecords();
 module.exports.findBestLap = findBestLap;
+module.exports.regroup = regroup;
