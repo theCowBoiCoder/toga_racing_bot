@@ -27,6 +27,7 @@ const unlink = require('./commands/unlink');
 const buildMyCommands = require('./commands/my');
 const buildShortcutCommands = require('./commands/shortcuts');
 const Automation = require('./automation');
+const { startForwardedInteractions } = require('./forwardedInteractions');
 
 // ─── Validate Env ─────────────────────────────────────────────
 const required = [
@@ -105,6 +106,10 @@ client.once(Events.ClientReady, (readyClient) => {
   // Start automation (race alerts, weekly posts, special events)
   const automation = new Automation(client);
   automation.start();
+
+  startForwardedInteractions(readyClient).catch((error) => {
+    console.error('[Interactions] Could not check how this app receives commands:', error.message);
+  });
 });
 
 client.on(Events.InteractionCreate, async (interaction) => {

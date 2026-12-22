@@ -1,6 +1,7 @@
 require('dotenv').config();
 
 const { REST, Routes } = require('discord.js');
+const { mergeCommands } = require('./utils/mergeCommands');
 
 const schedule = require('./commands/schedule');
 const series = require('./commands/series');
@@ -58,23 +59,26 @@ const commands = [
 
 const rest = new REST().setToken(DISCORD_TOKEN);
 
+async function register(route) {
+  const existing = await rest.get(route, { query: new URLSearchParams({ with_localizations: 'true' }) });
+  const body = mergeCommands(existing, commands);
+  await rest.put(route, { body });
+  if (body.length > commands.length) {
+    console.log(`Kept ${body.length - commands.length} command(s) this bot does not own`);
+  }
+}
+
 (async () => {
   try {
     console.log(`Registering ${commands.length} slash commands...`);
 
     if (DISCORD_GUILD_ID) {
       // Guild-specific (instant, good for testing)
-      await rest.put(
-        Routes.applicationGuildCommands(DISCORD_CLIENT_ID, DISCORD_GUILD_ID),
-        { body: commands }
-      );
+      await register(Routes.applicationGuildCommands(DISCORD_CLIENT_ID, DISCORD_GUILD_ID));
       console.log(`✅ Registered ${commands.length} commands to guild ${DISCORD_GUILD_ID}`);
     } else {
       // Global (takes up to 1 hour to propagate)
-      await rest.put(
-        Routes.applicationCommands(DISCORD_CLIENT_ID),
-        { body: commands }
-      );
+      await register(Routes.applicationCommands(DISCORD_CLIENT_ID));
       console.log(`✅ Registered ${commands.length} global commands (may take up to 1h to propagate)`);
     }
 
@@ -82,5 +86,6 @@ const rest = new REST().setToken(DISCORD_TOKEN);
     commands.forEach((cmd) => console.log(`  /${cmd.name} — ${cmd.description}`));
   } catch (error) {
     console.error('Failed to register commands:', error);
+    process.exitCode = 1;
   }
 })();
