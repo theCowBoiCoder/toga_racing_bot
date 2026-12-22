@@ -10,7 +10,7 @@ const privately = (interaction, message) => interaction.reply({ ...message, flag
 module.exports = {
   data: new SlashCommandBuilder()
     .setName('records')
-    .setDescription('TOGA team lap records, by track and class')
+    .setDescription('TOGA team race lap records, by track and class')
     .addStringOption((option) => option.setName('search').setDescription('Part of a track or class name, such as spa or gt3').setMaxLength(50)),
 
   async execute(interaction) {

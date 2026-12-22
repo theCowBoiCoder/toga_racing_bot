@@ -277,7 +277,9 @@ class Automation {
     races.sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
 
     if (!lapRecords.isSeeded(custId)) {
-      await this.seedLapRecords(link, races.filter((race) => Date.parse(race.start) < since));
+      await this.seedLapRecords(link, races.filter((race) => (
+        Date.parse(race.start) < since || store.isRaceReported(custId, race.id)
+      )));
     }
 
     for (const race of races) {

@@ -33,7 +33,7 @@ function buildRecordMessage({ key, board, previous, record }, logoUrl, role) {
       previous ? `**Old:** ${line(previous)}` : null,
       `**New:** ${line(record, previous ? ` (-${seconds(previous.time - record.time)}s)` : '')}`,
       role ? `\n<@&${role.roleId}> now belongs to <@${role.holder}>` : null,
-      `-# Set in ${record.session} • <t:${Math.floor(Date.parse(record.date) / 1000)}:f>`,
+      `-# Race started <t:${Math.floor(Date.parse(record.date) / 1000)}:f>`,
     ].filter((text) => text !== null).join('\n'),
   };
   const button = new ButtonBuilder()
@@ -44,7 +44,7 @@ function buildRecordMessage({ key, board, previous, record }, logoUrl, role) {
 function buildRankingEmbed(board, drivers, logoUrl) {
   const lines = drivers.slice(0, RANKING_SIZE).map((lap, i) => {
     const gap = i === 0 ? '' : ` +${seconds(lap.time - drivers[0].time)}s`;
-    return `${medals[i] ?? `**${i + 1}.**`} \`${formatTime(lap.time)}\`${gap} – **${escapeMarkdown(lap.driver)}**\n-# ${escapeMarkdown(lap.car)} • ${lap.session}`;
+    return `${medals[i] ?? `**${i + 1}.**`} \`${formatTime(lap.time)}\`${gap} – **${escapeMarkdown(lap.driver)}**\n-# ${escapeMarkdown(lap.car)}`;
   });
   return {
     ...header(logoUrl),
