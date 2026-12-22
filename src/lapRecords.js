@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const store = require('./store');
 
 const RECORDS_FILE = path.join(__dirname, '..', 'data', 'lap-records.json');
 
@@ -163,10 +164,15 @@ class LapRecords {
     return { key, board, previous, record: board.drivers[custId] };
   }
 
-  /** Drivers on a board, fastest first. Whoever set a time first keeps it if it is equalled. */
+  /**
+   * Linked drivers on a board, fastest first. Whoever set a time first keeps it if it is equalled.
+   * Laps by drivers who unlink are hidden rather than deleted, so they return if they link again.
+   */
   ranking(key) {
+    const linked = new Set(Object.values(store.getAllLinks()).map((link) => link.cust_id));
     return Object.entries(this.data.boards[key]?.drivers ?? {})
       .map(([custId, lap]) => ({ custId: Number(custId), ...lap }))
+      .filter((lap) => linked.has(lap.custId))
       .sort((a, b) => a.time - b.time || Date.parse(a.date) - Date.parse(b.date));
   }
 
@@ -175,7 +181,7 @@ class LapRecords {
     const wanted = text.trim().toLowerCase();
     return Object.entries(this.data.boards)
       .map(([key, board]) => ({ key, ...board }))
-      .filter((board) => Object.keys(board.drivers).length > 0)
+      .filter((board) => this.ranking(board.key).length > 0)
       .filter((board) => `${board.track} ${board.className}`.toLowerCase().includes(wanted))
       .sort((a, b) => a.track.localeCompare(b.track) || a.className.localeCompare(b.className));
   }

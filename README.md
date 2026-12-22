@@ -44,6 +44,7 @@ Link your Discord account to your iRacing profile for quick personal commands:
 - `/link <customer number>` — Link your iRacing account. The reply is private and shows the iRacing name so you can check it.
 - `/unlink` — Remove your linked account.
 - `/linked` — Staff only (Manage Server): privately lists who has linked, with their iRacing name and customer number.
+- `/unlink-member <member or customer number>` — Staff only (Manage Server): removes someone's linked account, their lap records and any record roles. They can link again themselves.
 - `/mystats` — Your full driver profile (same as `/driver` but auto-fills your name).
 - `/myirating [category]` — Your iRating across all categories.
 - `/myrecent` — Your recent races.

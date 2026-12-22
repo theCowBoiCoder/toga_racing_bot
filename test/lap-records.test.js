@@ -5,10 +5,11 @@ const test = require('node:test');
 // Keep everything in memory: tests must never touch data/
 fs.writeFileSync = () => {};
 
-const { ActionRowBuilder, EmbedBuilder } = require('discord.js');
+const { ActionRowBuilder, EmbedBuilder, PermissionsBitField } = require('discord.js');
 const store = require('../src/store');
 const lapRecords = require('../src/lapRecords');
 const records = require('../src/commands/records');
+const unlinkMember = require('../src/commands/unlinkMember');
 const Automation = require('../src/automation');
 const { RecordRoles, roleName } = require('../src/recordRoles');
 
@@ -101,7 +102,7 @@ test('only laps from official races count, and classes and layouts are kept apar
   const team = result(1, [{ team_id: -5, best_lap_time: 1000000, driver_results: [row(1, 1124050), row(2, 1000000)] }]);
   assert.equal(lapRecords.findBestLap(team, 1).time, 112405);
 
-  setup({});
+  setup({ 1: [], 2: [] });
   const add = (more, track) => lapRecords.add(1, 'A', lapRecords.findBestLap(result(1, [row(1, 1124050, more)], track), 1));
   add({}); add({ car_class_short_name: 'GTP Class' }); // the same class
   add({ car_class_short_name: 'IMSA GT3', car_name: 'BMW M4 GT3 EVO' }); add({ car_class_short_name: 'Porsche 992GT3R', car_name: 'Porsche 911 GT3 R (992)' });
@@ -115,7 +116,7 @@ test('only laps from official races count, and classes and layouts are kept apar
 });
 
 test('/records and the ranking button reply privately', async () => {
-  setup({});
+  setup({ 1: [], 2: [] });
   const replies = [];
   const interaction = (more) => ({ client: {}, reply: async (message) => replies.push(message), ...more });
   const run = (search) => records.execute(interaction({ options: { getString: () => search } }));
@@ -129,7 +130,7 @@ test('/records and the ranking button reply privately', async () => {
   await records.button(interaction({ customId: 'laprank:7-gtp' }));
   assert.match(replies.at(-1).embeds[0].description, /🥇 `01:52\.341` – \*\*Driver 2\*\*[^]*🥈 `01:52\.405` \+0\.064s – \*\*Driver 1/);
   await records.button(interaction({ customId: 'laprank:gone' }));
-  assert.match(replies.at(-1).content, /no longer exists/);
+  assert.match(replies.at(-1).content, /No linked driver/);
 
   for (let id = 100; id < 250; id++) add(1, 1000000, id);
   await run(null);
@@ -183,7 +184,7 @@ test('a record role is created once and passed to whoever beats the record', asy
 
   delete store.links.d2;
   await automation.checkRaceReports();
-  assert.deepEqual(server.holders('👑 Spa GTP'), []);
+  assert.deepEqual(server.holders('👑 Spa GTP'), ['d1']);
 });
 
 test('role problems do not stop posts, and deleted roles are made again', async () => {
@@ -287,5 +288,46 @@ test('a hosted race gets a race report but no lap record', async () => {
   await automation.checkRaceReports();
   assert.equal(posts.reports.length, 1);
   assert.equal(posts.records.length, 0);
+  assert.equal(lapRecords.search().length, 0);
+});
+
+test('staff can remove a linked member, and the next fastest driver takes over', async () => {
+  const { automation, posts } = setup({
+    1: [[10, 0, result(10, [row(1, 1230000)], spa)]],
+    2: [[11, 0.1, result(11, [row(2, 1220000)], spa)]],
+  });
+  const server = fakeServer();
+  automation.recordRoles = new RecordRoles(server.rest, 'guild');
+  await automation.checkRaceReports();
+  assert.deepEqual(server.holders('👑 Spa GTP'), ['d2']);
+
+  const run = async ({ member = null, number = null, permission = 'ManageGuild' }) => {
+    let reply;
+    await unlinkMember.execute({
+      user: { id: 'staff' },
+      memberPermissions: new PermissionsBitField(permission),
+      options: { getUser: () => member && { id: member }, getInteger: () => number },
+      reply: async (message) => { reply = message; },
+    });
+    assert.equal(reply.flags, 64);
+    return reply.content;
+  };
+  assert.match(await run({ member: 'd2', permission: 'SendMessages' }), /Only staff/);
+  assert.match(await run({}), /Choose either/);
+  assert.match(await run({ member: 'd2', number: 2 }), /Choose either/);
+  assert.match(await run({ member: 'nobody' }), /has not linked/);
+  assert.match(await run({ number: 99 }), /Nobody has linked/);
+  assert.equal(Object.keys(store.links).length, 2);
+
+  assert.match(await run({ number: 2 }), /Removed \*\*Driver 2\*\*/);
+  const posted = posts.records.length;
+  await automation.checkRaceReports();
+  assert.deepEqual(lapRecords.ranking('523-gtp').map((lap) => lap.custId), [1]);
+  assert.deepEqual(server.holders('👑 Spa GTP'), ['d1']);
+  assert.equal(posts.records.length, posted);
+
+  assert.match(await run({ member: 'd1' }), /Removed \*\*Driver 1\*\*/);
+  await automation.checkRaceReports();
+  assert.deepEqual(server.holders('👑 Spa GTP'), []);
   assert.equal(lapRecords.search().length, 0);
 });
