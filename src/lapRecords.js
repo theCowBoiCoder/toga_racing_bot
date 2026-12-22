@@ -51,10 +51,13 @@ function className(car, iracingClass) {
 }
 
 /**
- * A driver's fastest valid race lap, or null if they set none. Practice and qualifying don't count.
+ * A driver's fastest valid lap in an official race, or null if they set none. Hosted, league and
+ * unofficial races don't count, nor do practice and qualifying.
  * iRacing gives times in ten-thousandths of a second; records use milliseconds, as shown.
  */
 function findBestLap(result, custId) {
+  if (!result.official_session) return null;
+
   let best = null;
   for (const session of result.session_results) {
     if (!/race/i.test(session.simsession_type_name)) continue; // there can be several, such as heats
@@ -102,23 +105,19 @@ function regroup(boards) {
 }
 
 /**
- * Records first included practice and qualifying laps. Remove those, and have every
- * member's recent races read again to find the race laps they were hiding.
+ * Records first included laps from qualifying, practice and hosted races, and saved laps don't
+ * say which. Clear them once, and have every member's recent races read again.
  */
-function keepRaceLaps(data) {
-  if (data.raceOnly) return data;
-  for (const { drivers } of Object.values(data.boards)) {
-    for (const [custId, lap] of Object.entries(drivers)) {
-      if (!/race/i.test(lap.session)) delete drivers[custId];
-    }
-  }
-  return { ...data, seeded: [], raceOnly: true };
+function keepOfficialLaps(data) {
+  if (data.officialOnly) return data;
+  const boards = Object.fromEntries(Object.entries(data.boards).map(([key, board]) => [key, { ...board, drivers: {} }]));
+  return { boards, seeded: [], officialOnly: true };
 }
 
 /** Each linked member's best race lap for every track and class. The fastest is the team record. */
 class LapRecords {
   constructor() {
-    this.data = keepRaceLaps(this._load());
+    this.data = keepOfficialLaps(this._load());
     this.data.boards = regroup(this.data.boards);
   }
 
@@ -194,4 +193,4 @@ class LapRecords {
 module.exports = new LapRecords();
 module.exports.findBestLap = findBestLap;
 module.exports.regroup = regroup;
-module.exports.keepRaceLaps = keepRaceLaps;
+module.exports.keepOfficialLaps = keepOfficialLaps;

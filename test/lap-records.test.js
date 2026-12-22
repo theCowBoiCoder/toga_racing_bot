@@ -22,7 +22,7 @@ const row = (custId, time, more) => ({
   oldi_rating: -1, newi_rating: -1, old_sub_level: -1, new_sub_level: -1, incidents: 0, ...more,
 });
 const result = (id, rows, more) => ({
-  subsession_id: id, series_name: 'IMSA', start_time: '2026-12-22T18:00:00Z', event_strength_of_field: 1000,
+  subsession_id: id, official_session: true, series_name: 'IMSA', start_time: '2026-12-22T18:00:00Z', event_strength_of_field: 1000,
   track: { track_id: 7, track_name: 'Circuit Paul Ricard', config_name: 'Grand Prix' },
   session_results: [{ simsession_number: 0, simsession_name: 'RACE', simsession_type_name: 'Race', results: rows }], ...more,
 });
@@ -88,13 +88,14 @@ test('a problem with the records channel does not hold up race reports or lose t
   assert.equal(lapRecords.search().length, 1);
 });
 
-test('only race laps count, and classes and layouts are kept apart', () => {
+test('only laps from official races count, and classes and layouts are kept apart', () => {
   const qualifying = { simsession_number: -1, simsession_name: 'QUALIFY', simsession_type_name: 'Lone Qualifying', results: [row(1, -1, { best_qual_lap_time: 1100000 })] };
   const base = result(1, [row(1, 1124050)]);
   const practice = { simsession_number: -2, simsession_name: 'PRACTICE', simsession_type_name: 'Open Practice', results: [row(1, 1090000)] };
   const lap = lapRecords.findBestLap({ ...base, session_results: [practice, qualifying, ...base.session_results] }, 1);
   assert.equal(lap.time, 112405);
   assert.equal(lapRecords.findBestLap({ ...base, session_results: [practice, qualifying] }, 1), null);
+  assert.equal(lapRecords.findBestLap({ ...base, official_session: false }, 1), null);
   assert.equal(lapRecords.findBestLap(result(1, [row(1, -1)]), 1), null);
 
   const team = result(1, [{ team_id: -5, best_lap_time: 1000000, driver_results: [row(1, 1124050), row(2, 1000000)] }]);
@@ -253,7 +254,7 @@ test('laps saved under older class names move to the class used now', () => {
   assert.deepEqual(lapRecords.regroup(boards), boards);
 });
 
-test('saved practice and qualifying laps are quietly replaced by race laps', async () => {
+test('saved laps are quietly replaced by laps from official races', async () => {
   const { automation, posts } = setup({ 1: [
     [10, -5, result(10, [row(1, 1250000)], spa)],
     [11, -0.5, result(11, [row(1, 1240000)], spa)], // after linking, and already reported
@@ -261,10 +262,10 @@ test('saved practice and qualifying laps are quietly replaced by race laps', asy
   store.reportedRaces = { 1: [11] };
   const old = (time, session) => ({ driver: 'Driver 1', time, session, car: 'Porsche 963 GTP', date: '2026-12-22T18:00:00Z' });
   const board = (track, laps) => ({ track, trackName: track, layout: null, className: 'GTP', drivers: laps });
-  const kept = lapRecords.keepRaceLaps({ seeded: [1], boards: {
+  const kept = lapRecords.keepOfficialLaps({ seeded: [1], boards: {
     '523-gtp': { ...board('Circuit de Spa-Francorchamps', { 1: old(120000, 'Qualifying') }), layout: 'Grand Prix Pits' },
     '219-gtp': { ...board('Mount Panorama Circuit', { 1: old(118000, 'Practice') }), roleId: 'r1', roleHolder: 'd1' },
-    '18-gtp': board('Road America', { 1: old(117000, 'Race') }),
+    '18-gtp': board('Road America', { 1: old(117000, 'Race') }), // from a hosted race
   } });
   lapRecords.data = { ...kept, boards: lapRecords.regroup(kept.boards) };
   const server = fakeServer();
@@ -275,8 +276,16 @@ test('saved practice and qualifying laps are quietly replaced by race laps', asy
 
   assert.equal(posts.records.length, 0);
   assert.equal(posts.reports.length, 0);
-  assert.deepEqual(lapRecords.search().map((item) => [item.key, item.drivers[1].time]), [['523-gtp', 124000], ['18-gtp', 117000]]);
-  assert.deepEqual(server.holders('👑 Bathurst GTP'), []); // it was held with a practice lap
+  assert.deepEqual(lapRecords.search().map((item) => [item.key, item.drivers[1].time]), [['523-gtp', 124000]]);
+  assert.deepEqual(server.holders('👑 Bathurst GTP'), []); // nobody has an official lap there
   assert.deepEqual(server.holders('👑 Spa GTP'), ['d1']);
-  assert.equal(lapRecords.keepRaceLaps(lapRecords.data), lapRecords.data); // only happens once
+  assert.equal(lapRecords.keepOfficialLaps(lapRecords.data), lapRecords.data); // only happens once
+});
+
+test('a hosted race gets a race report but no lap record', async () => {
+  const { automation, posts } = setup({ 1: [[10, 0, result(10, [row(1, 1124050)], { official_session: false })]] });
+  await automation.checkRaceReports();
+  assert.equal(posts.reports.length, 1);
+  assert.equal(posts.records.length, 0);
+  assert.equal(lapRecords.search().length, 0);
 });
