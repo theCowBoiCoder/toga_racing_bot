@@ -412,3 +412,27 @@ test('rain is shown, and a failing practice session does not stop the rest', asy
   assert.equal(posts.practice.length, 1);
   assert.match(readPost(posts.practice[0]).text, /🌥️ Overcast • 24 °C • 🌧️ Rain • Wind/);
 });
+
+test('races are fetched once per check, and checks wait when iRacing asks for fewer requests', async () => {
+  const { automation } = setup({ 1: [] });
+  automation.practiceChannelId = 'practice';
+  const api = automation.client.iracingAPI;
+  let calls = 0;
+  api.getMemberRecentRacesLive = async () => { calls += 1; return { races: [] }; };
+  await automation.checkRaceReports();
+  assert.equal(calls, 1);
+
+  api.getMemberRecentRacesLive = async () => {
+    calls += 1;
+    throw Object.assign(new Error('Too many requests'), { status: 429, retryAt: Date.now() + 5 * 60 * 1000 });
+  };
+  await automation.checkRaceReports();
+  await automation.checkRaceReports();
+  assert.equal(calls, 2);
+  const minutes = (automation.pausedUntil - Date.now()) / 60000;
+  assert.ok(minutes > 4.9 && minutes <= 5);
+
+  automation.pausedUntil = Date.now() - 1;
+  await automation.checkRaceReports();
+  assert.equal(calls, 3);
+});

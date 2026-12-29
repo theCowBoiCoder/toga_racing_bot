@@ -10,6 +10,8 @@ const { buildRecordMessage } = require('./utils/lapRecordEmbeds');
 // Races that started longer ago than this are never posted, so an outage can't cause
 // a flood of old reports. Long enough for a 24 hour race.
 const MAX_REPORT_AGE_MS = 48 * 60 * 60 * 1000;
+const CHECK_EVERY_MS = 60 * 1000;
+const MAX_PAUSE_MS = 15 * 60 * 1000;
 
 // Special events to watch for (can be extended)
 const SPECIAL_EVENTS = [
@@ -74,10 +76,10 @@ class Automation {
       console.log(`[Automation] Special event alerts enabled`);
     }
 
-    // Auto race reports and lap records for linked members every 3 minutes
+    // Auto race reports and lap records for linked members every minute
     if (this.reportChannelId || this.recordChannelId || this.practiceChannelId) {
       this.intervals.push(
-        setInterval(() => this.checkRaceReports(), 3 * 60 * 1000)
+        setInterval(() => this.checkRaceReports(), CHECK_EVERY_MS)
       );
       // Initial check after 60s to let things settle
       setTimeout(() => this.checkRaceReports(), 60 * 1000);
@@ -230,7 +232,7 @@ class Automation {
    */
   async checkRaceReports() {
     // A slow check must not overlap the next one, or races could be posted twice
-    if (this.checkingReports) return;
+    if (this.checkingReports || Date.now() < (this.pausedUntil ?? 0)) return;
     this.checkingReports = true;
 
     try {
@@ -246,7 +248,7 @@ class Automation {
         } catch (err) {
           console.error(`[Automation] Race report error for ${link.display_name}:`, err.message);
           // Repeated failed logins or requests get the bot locked out, so wait for the next check
-          if (err.authFailed || err.status === 429) return;
+          if (this.mustStop(err)) return;
         }
       }
 
@@ -257,7 +259,7 @@ class Automation {
           await this.updatePracticeLaps(discordUserId, link, results);
         } catch (err) {
           console.error(`[Automation] Practice lap error for ${link.display_name}:`, err.message);
-          if (err.authFailed || err.status === 429) return;
+          if (this.mustStop(err)) return;
         }
       }
     } catch (error) {
@@ -270,6 +272,27 @@ class Automation {
   }
 
   /**
+   * Whether an error means the rest of this check must wait. When iRacing says there have been
+   * too many requests, later checks wait until it allows more.
+   */
+  mustStop(err) {
+    if (err.status === 429) {
+      const wait = Math.min(Math.max((err.retryAt ?? 0) - Date.now(), CHECK_EVERY_MS), MAX_PAUSE_MS);
+      this.pausedUntil = Date.now() + wait;
+      console.error(`[Automation] iRacing's request limit was reached, checking again in ${Math.ceil(wait / 60000)} min`);
+      return true;
+    }
+    return Boolean(err.authFailed);
+  }
+
+  /** A member's recent official races, fetched once per check. */
+  async getRecentRaces(custId, results) {
+    const key = `recent-${custId}`;
+    if (!results.has(key)) results.set(key, await this.client.iracingAPI.getMemberRecentRacesLive(custId));
+    return results.get(key);
+  }
+
+  /**
    * Post reports for one member's unreported races, oldest first.
    */
   async reportNewRaces(channel, discordUserId, link, results) {
@@ -277,7 +300,7 @@ class Automation {
     const custId = link.cust_id;
     const since = Math.max(Date.parse(link.linked_at), Date.now() - MAX_REPORT_AGE_MS);
 
-    const recent = await api.getMemberRecentRacesLive(custId);
+    const recent = await this.getRecentRaces(custId, results);
     const races = (recent?.races || []).map((r) => ({ id: r.subsession_id, start: r.session_start_time }));
     try {
       const hosted = await api.getMemberHostedRacesLive(custId, since);
@@ -372,7 +395,7 @@ class Automation {
     const custId = link.cust_id;
     const quiet = !board.isSeeded(custId);
 
-    const recent = await api.getMemberRecentRacesLive(custId);
+    const recent = await this.getRecentRaces(custId, results);
     let practices = [];
     try {
       practices = await api.getMemberPracticesLive(custId, Date.now() - MAX_REPORT_AGE_MS);
