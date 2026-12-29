@@ -31,6 +31,7 @@ class Automation {
     this.scheduleChannelId = process.env.SCHEDULE_CHANNEL_ID || null;
     this.reportChannelId = process.env.RACE_REPORT_CHANNEL_ID || this.alertChannelId;
     this.recordChannelId = process.env.LAP_RECORD_CHANNEL_ID || null;
+    this.practiceChannelId = process.env.PRACTICE_LAP_CHANNEL_ID || null;
     this.recordRoles = new RecordRoles(client.rest, process.env.DISCORD_GUILD_ID);
     this.intervals = [];
   }
@@ -39,9 +40,9 @@ class Automation {
    * Start all automation tasks.
    */
   start() {
-    if (!this.reportChannelId && !this.scheduleChannelId && !this.recordChannelId) {
+    if (!this.reportChannelId && !this.scheduleChannelId && !this.recordChannelId && !this.practiceChannelId) {
       console.log('[Automation] No channel IDs configured, skipping automation.');
-      console.log('[Automation] Set ALERT_CHANNEL_ID, SCHEDULE_CHANNEL_ID, RACE_REPORT_CHANNEL_ID or LAP_RECORD_CHANNEL_ID in .env to enable.');
+      console.log('[Automation] Set ALERT_CHANNEL_ID, SCHEDULE_CHANNEL_ID, RACE_REPORT_CHANNEL_ID, LAP_RECORD_CHANNEL_ID or PRACTICE_LAP_CHANNEL_ID in .env to enable.');
       return;
     }
 
@@ -74,7 +75,7 @@ class Automation {
     }
 
     // Auto race reports and lap records for linked members every 3 minutes
-    if (this.reportChannelId || this.recordChannelId) {
+    if (this.reportChannelId || this.recordChannelId || this.practiceChannelId) {
       this.intervals.push(
         setInterval(() => this.checkRaceReports(), 3 * 60 * 1000)
       );
@@ -82,6 +83,7 @@ class Automation {
       setTimeout(() => this.checkRaceReports(), 60 * 1000);
       if (this.reportChannelId) console.log(`[Automation] Auto race reports enabled → channel ${this.reportChannelId}`);
       if (this.recordChannelId) console.log(`[Automation] Team lap records enabled → channel ${this.recordChannelId}`);
+      if (this.practiceChannelId) console.log(`[Automation] Practice and qualifying laps enabled → channel ${this.practiceChannelId}`);
     }
   }
 
@@ -247,6 +249,17 @@ class Automation {
           if (err.authFailed || err.status === 429) return;
         }
       }
+
+      // Last, so that it never holds up race reports
+      if (!this.practiceChannelId) return;
+      for (const [discordUserId, link] of entries) {
+        try {
+          await this.updatePracticeLaps(discordUserId, link, results);
+        } catch (err) {
+          console.error(`[Automation] Practice lap error for ${link.display_name}:`, err.message);
+          if (err.authFailed || err.status === 429) return;
+        }
+      }
     } catch (error) {
       console.error('[Automation] Race reports poll error:', error.message);
     } finally {
@@ -332,14 +345,63 @@ class Automation {
     if (!change || !this.recordChannelId) return; // checkRaceReports hands over any role
 
     const role = await this.recordRoles.syncBoard(change.key);
+    await this.postLap(this.recordChannelId, change, { role });
+  }
+
+  async postLap(channelId, change, options) {
     try {
-      // Problems with this channel must not hold up the race report
-      const channel = await this.client.channels.fetch(this.recordChannelId);
-      await channel.send(buildRecordMessage(change, this.logoUrl(), role));
-      console.log(`[Automation] Posted lap record for ${link.display_name} at ${change.board.track}`);
+      // Problems with this channel must not hold up anything else
+      const channel = await this.client.channels.fetch(channelId);
+      await channel.send(buildRecordMessage(change, this.logoUrl(), options));
+      console.log(`[Automation] Posted ${options.practice ? 'practice lap' : 'lap record'} for ${change.record.driver} at ${change.board.track}`);
     } catch (err) {
-      console.error('[Automation] Lap record saved but not posted:', err.message);
+      console.error(`[Automation] ${options.practice ? 'Practice lap' : 'Lap record'} saved but not posted:`, err.message);
     }
+  }
+
+  /**
+   * Save a member's practice and qualifying laps, from open sessions and from before races, and
+   * announce any that are the team's fastest. Laps from their first check are saved quietly.
+   */
+  async updatePracticeLaps(discordUserId, link, results) {
+    const api = this.client.iracingAPI;
+    const board = lapRecords.practice;
+    const custId = link.cust_id;
+    const quiet = !board.isSeeded(custId);
+
+    const recent = await api.getMemberRecentRacesLive(custId);
+    let practices = [];
+    try {
+      practices = await api.getMemberPracticesLive(custId, Date.now() - MAX_REPORT_AGE_MS);
+    } catch (err) {
+      if (err.authFailed || err.status === 429) throw err;
+      console.error(`[Automation] Practice search failed for ${link.display_name}:`, err.message);
+    }
+    const sessions = [
+      ...(recent?.races || []).map((r) => ({ id: r.subsession_id, start: r.session_start_time })),
+      ...practices
+        .filter((r) => !(Date.parse(r.end_time) > Date.now())) // more laps could still be set
+        .map((r) => ({ id: r.subsession_id, start: r.start_time })),
+    ].sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+
+    for (const { id } of sessions) {
+      if (board.isRead(custId, id)) continue;
+      let lap;
+      try {
+        if (!results.has(id)) results.set(id, await api.getSubsessionResultLive(id));
+        lap = lapRecords.findPracticeLap(results.get(id), custId);
+      } catch (err) {
+        if (err.authFailed || err.status === 429) throw err;
+        console.error(`[Automation] Could not read session ${id} for practice laps:`, err.message);
+        continue; // tried again at the next check
+      }
+      if (store.getLink(discordUserId)?.cust_id !== custId) return;
+
+      const change = lap && board.add(custId, link.display_name, lap);
+      board.markRead(custId, id);
+      if (change && !quiet) await this.postLap(this.practiceChannelId, change, { practice: true });
+    }
+    if (quiet) board.markSeeded(custId);
   }
 }
 
