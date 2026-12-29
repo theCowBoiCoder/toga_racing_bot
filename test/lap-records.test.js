@@ -81,7 +81,7 @@ test('new and improved records are announced once, slower laps are not', async (
   assert.deepEqual(posts.reports[0].allowedMentions, { users: ['d1'] });
   assert.equal(posts.records.length, 2);
   const [first, improved] = posts.records.map(readPost);
-  assert.match(first.text, /New team lap record/);
+  assert.match(first.text, /^### 🏆 \[New team lap record!\]\(https:\S+subsessionid=10\)$/m);
   assert.match(first.text, /Circuit Paul Ricard - Grand Prix\n.*GTP\n.*Porsche 963 GTP\n\*\*New:\*\* `01:52\.405` – \*\*Driver 1\*\* \(<@d1>\)/);
   assert.match(improved.text, /Improved/);
   assert.match(improved.text, /Old:\*\* `01:52\.405` – \*\*Driver 1\*\* \(<@d1>\)\n\*\*New:\*\* `01:52\.341` \(-0\.064s\) – \*\*Driver 1/);
@@ -382,7 +382,7 @@ test('practice and qualifying laps go to their own channel, without roles or rac
   assert.equal(posts.practice.length, 1); // Driver 1 is checked first, and Driver 2 is slower
   const [post] = posts.practice;
   assert.deepEqual(post.allowedMentions, { users: ['d1'] });
-  assert.match(readPost(post).text, /New fastest team lap/);
+  assert.match(readPost(post).text, /^### ⏱️ \[New fastest team lap!\]\(https:\S+\)$/m);
   assert.match(readPost(post).text, /New:\*\* `02:05\.000` – \*\*Driver 1\*\* \(<@d1>\)\n-# Set in Qualifying/);
   assert.doesNotMatch(readPost(post).text, /belongs to/);
   assert.deepEqual(server.roles.filter((role) => role.permissions === '0').map((role) => role.name), ['👑 Spa GTP']);

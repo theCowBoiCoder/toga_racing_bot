@@ -29,8 +29,8 @@ const header = (logoUrl, practice) => ({
  */
 function buildRecordMessage({ key, board, previous, record }, logoUrl, { role, practice = false, driverId, beatenId } = {}) {
   const title = practice
-    ? (previous ? '⏱️ Fastest team lap beaten!' : '⏱️ New fastest team lap!')
-    : (previous ? '🏆 Improved team lap record!' : '🏆 New team lap record!');
+    ? (previous ? 'Fastest team lap beaten!' : 'New fastest team lap!')
+    : (previous ? 'Improved team lap record!' : 'New team lap record!');
   const weather = weatherLine(record.weather);
   const line = (lap, discordId, gain = '') => (
     `\`${formatTime(lap.time)}\`${gain} – **${escapeMarkdown(lap.driver)}**${discordId ? ` (<@${discordId}>)` : ''}`
@@ -39,7 +39,8 @@ function buildRecordMessage({ key, board, previous, record }, logoUrl, { role, p
 
   const details = lines(
     `-# ${boardName(practice)}`,
-    `### [${title}](${resultUrl(record.subsessionId)})`,
+    // Discord shows the link as plain text if there is an emoji inside its brackets
+    `### ${practice ? '⏱️' : '🏆'} [${title}](${resultUrl(record.subsessionId)})`,
     `🛣️ **Track:** ${escapeMarkdown(board.track)}`,
     `🏷️ **Class:** ${escapeMarkdown(board.className)}`,
     `🏎️ **Car:** ${escapeMarkdown(record.car)}`,
