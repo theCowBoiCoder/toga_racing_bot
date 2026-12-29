@@ -1,8 +1,7 @@
 const { escapeMarkdown } = require('discord.js');
 const { lapStats } = require('./lapStats');
+const { describeWeather, weatherLine } = require('./weather');
 
-const skies = ['☀️ Clear', '🌤️ Partly cloudy', '⛅ Mostly cloudy', '🌥️ Overcast'];
-const compass = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 const TOGA_PURPLE = 0x1a0b4c;
 const medals = ['🥇', '🥈', '🥉'];
 const licences = ['R', 'D', 'C', 'B', 'A', 'Pro', 'Pro'];
@@ -34,13 +33,6 @@ function findDriver(rows, custId) {
     if (driver) return driver;
   }
   return null;
-}
-
-function weatherText(weather) {
-  if (!weather) return '';
-  const temp = `${Math.round(weather.temp_value)} °${weather.temp_units === 1 ? 'C' : 'F'}`;
-  const wind = `Wind ${Math.round(weather.wind_value)} ${weather.wind_units === 1 ? 'km/h' : 'mph'} ${compass[weather.wind_dir] ?? ''}`;
-  return [skies[weather.skies], temp, wind.trim()].filter(Boolean).map((part) => ` • ${part}`).join('');
 }
 
 const stat = (name, value) => ({ name, value, inline: true });
@@ -112,7 +104,7 @@ function buildRaceReportEmbed(result, custId, discordId, { logoUrl, laps = [] } 
     description: [
       `## ${medals[finish - 1] ?? '🏁'} <@${discordId}> — P${finish}${inClass}${flag(row.country_code)}`,
       quali ? `Qualified **P${quali}** • ${placesChanged(quali, finish)}` : null,
-      `-# <t:${started}:f>${weatherText(result.weather)}`,
+      `-# ${[`<t:${started}:f>`, weatherLine(describeWeather(race, result.weather))].filter(Boolean).join(' • ')}`,
     ].filter(Boolean).join('\n'),
     fields: [
       rated

@@ -29,15 +29,16 @@ const result = (id, rows, more) => ({
 });
 
 /** Members 1 and 2 are linked an hour ago; `races` lists [id, hours from now, result] for each member. */
-function setup(races, { recordChannel } = {}) {
+function setup(races, { recordChannel, practices = {} } = {}) {
   store.links = {};
   store.reportedRaces = {};
   lapRecords.data = { boards: {}, seeded: [] };
+  lapRecords.practice.data = { boards: {}, seeded: [] };
   for (const custId of Object.keys(races).map(Number)) {
     store.links[`d${custId}`] = { cust_id: custId, display_name: `Driver ${custId}`, linked_at: new Date(Date.now() - HOUR).toISOString() };
   }
-  const posts = { reports: [], records: [] };
-  const all = Object.values(races).flat();
+  const posts = { reports: [], records: [], practice: [] };
+  const all = () => [...Object.values(races).flat(), ...Object.values(practices).flat()];
   const automation = new Automation({
     channels: { fetch: async (id) => recordChannel?.(id) ?? { send: async (message) => posts[id].push(message) } },
     iracingAPI: {
@@ -45,7 +46,10 @@ function setup(races, { recordChannel } = {}) {
         races: races[custId].map(([id, hours]) => ({ subsession_id: id, session_start_time: new Date(Date.now() + hours * HOUR).toISOString() })),
       }),
       getMemberHostedRacesLive: async () => [],
-      getSubsessionResultLive: async (id) => all.find((race) => race[0] === id)[2],
+      getMemberPracticesLive: async (custId) => (practices[custId] ?? []).map(([id, , , ended = -0.01]) => ({
+        subsession_id: id, start_time: new Date(Date.now() - HOUR).toISOString(), end_time: new Date(Date.now() + ended * HOUR).toISOString(),
+      })),
+      getSubsessionResultLive: async (id) => all().find((race) => race[0] === id)[2],
       getLapDataLive: async () => [],
     },
   });
@@ -119,7 +123,7 @@ test('/records and the ranking button reply privately', async () => {
   setup({ 1: [], 2: [] });
   const replies = [];
   const interaction = (more) => ({ client: {}, reply: async (message) => replies.push(message), ...more });
-  const run = (search) => records.execute(interaction({ options: { getString: () => search } }));
+  const run = (search) => records.execute(interaction({ options: { getString: (name) => (name === 'search' ? search : null) } }));
 
   await run(null);
   assert.match(replies.pop().content, /no team lap records yet/);
@@ -330,4 +334,66 @@ test('staff can remove a linked member, and the next fastest driver takes over',
   await automation.checkRaceReports();
   assert.deepEqual(server.holders('👑 Spa GTP'), []);
   assert.equal(lapRecords.search().length, 0);
+});
+
+const weather = (more) => ({ avg_skies: 1, avg_temp: 24.4, temp_units: 1, avg_wind_speed: 12.7, avg_wind_dir: 4, wind_units: 1, precip_mm: 0, precip_time_pct: 100, ...more });
+const part = (type, rows, more) => ({ simsession_name: type, simsession_type_name: type, results: rows, weather_result: weather(more) });
+
+test('practice and qualifying laps go to their own channel, without roles or race laps', async () => {
+  const practices = { 1: [[50, 0, result(50, [], { official_session: false, session_results: [part('Open Practice', [row(1, 1110000)])] })]] };
+  const races = { 1: [], 2: [] };
+  const { automation, posts } = setup(races, { practices });
+  const server = fakeServer();
+  automation.recordRoles = new RecordRoles(server.rest, 'guild');
+  automation.practiceChannelId = 'practice';
+  await automation.checkRaceReports();
+  assert.equal(posts.practice.length, 0); // laps from before the first check are saved quietly
+  assert.equal(lapRecords.practice.ranking('7-gtp')[0].time, 111000);
+
+  practices[2] = [
+    [51, 0, result(51, [], { ...spa, session_results: [part('Open Practice', [row(2, 1300000)], { precip_mm: 2 })] })],
+    [52, 0, result(52, [], { ...spa, session_results: [part('Open Practice', [row(2, 1200000)])] }), 1], // still running
+  ];
+  races[1].push([10, 0, result(10, [], { ...spa, session_results: [
+    part('Open Practice', [row(1, 1260000)]), part('Lone Qualifying', [row(1, 1250000)]),
+    { ...part('Race', [row(1, 1240000)]), simsession_number: 0 },
+  ] })]);
+  await automation.checkRaceReports();
+  await automation.checkRaceReports();
+
+  assert.equal(posts.records.length, 1);
+  assert.match(posts.records[0].embeds[0].description, /New:\*\* `02:04\.000`/);
+  assert.match(posts.records[0].embeds[0].description, /Weather:\*\* 🌤️ Partly cloudy • 24 °C • Wind 13 km\/h S\n/);
+
+  assert.equal(posts.practice.length, 1); // Driver 1 is checked first, and Driver 2 is slower
+  const [post] = posts.practice;
+  assert.match(post.embeds[0].title, /New fastest team lap/);
+  assert.match(post.embeds[0].description, /New:\*\* `02:05\.000` – \*\*Driver 1\*\*\n-# Set in Qualifying/);
+  assert.doesNotMatch(post.embeds[0].description, /belongs to/);
+  assert.deepEqual(server.roles.filter((role) => role.permissions === '0').map((role) => role.name), ['👑 Spa GTP']);
+
+  practices[2][1][3] = -0.01; // it has now ended
+  await automation.checkRaceReports();
+  assert.match(posts.practice[1].embeds[0].title, /Fastest team lap beaten/);
+  assert.match(posts.practice[1].embeds[0].description, /Old:\*\* `02:05\.000`[^]*\(-5\.000s\) – \*\*Driver 2/);
+
+  const replies = [];
+  const reply = async (message) => replies.push(message);
+  const customId = ActionRowBuilder.from(post.components[0]).toJSON().components[0].custom_id;
+  assert.ok(records.handlesButton(customId));
+  await records.button({ client: {}, customId, reply });
+  assert.match(replies[0].embeds[0].description, /02:00\.000[^]*Practice • 🌤️ Partly cloudy • 24 °C\n🥈 `02:05\.000`[^]*Qualifying/);
+  await records.execute({ client: {}, options: { getString: (name) => ({ laps: 'practice' }[name] ?? null) }, reply });
+  assert.match(replies[1].embeds[0].title, /practice and qualifying laps \(2\)/);
+});
+
+test('rain is shown, and a failing practice session does not stop the rest', async () => {
+  const practices = { 1: [] };
+  const { automation, posts } = setup({ 1: [] }, { practices });
+  automation.practiceChannelId = 'practice';
+  await automation.checkRaceReports();
+  practices[1].push([60, 0, undefined], [61, 0, result(61, [], { session_results: [part('Open Practice', [row(1, 1110000)], { precip_mm: 3, avg_skies: 3 })] })]);
+  await automation.checkRaceReports();
+  assert.equal(posts.practice.length, 1);
+  assert.match(posts.practice[0].embeds[0].description, /🌥️ Overcast • 24 °C • 🌧️ Rain • Wind/);
 });

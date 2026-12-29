@@ -261,6 +261,17 @@ class IracingAPI {
   }
 
   /**
+   * Get series practice and qualifying sessions a member joined since a time (uncached for polling).
+   */
+  async getMemberPracticesLive(custId, since) {
+    const begin = `${new Date(since).toISOString().slice(0, 16)}Z`;
+    const search = await this.requestLive(
+      `/data/results/search_series?cust_id=${custId}&event_types=2,3&start_range_begin=${encodeURIComponent(begin)}`
+    );
+    return this._getChunks(search.data?.chunk_info);
+  }
+
+  /**
    * Get every race lap for one driver, or for all of a team's drivers (uncached).
    */
   async getLapDataLive(subsessionId, { custId, teamId }) {

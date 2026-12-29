@@ -1,8 +1,10 @@
 const fs = require('fs');
 const path = require('path');
 const store = require('./store');
+const { describeWeather } = require('./utils/weather');
 
-const RECORDS_FILE = path.join(__dirname, '..', 'data', 'lap-records.json');
+const DATA_DIR = path.join(__dirname, '..', 'data');
+const MAX_READ_SESSIONS = 300; // for each member
 
 /** Team events list the team first, with each driver nested underneath. */
 function findDriver(rows, custId) {
@@ -52,16 +54,13 @@ function className(car, iracingClass) {
 }
 
 /**
- * A driver's fastest valid lap in an official race, or null if they set none. Hosted, league and
- * unofficial races don't count, nor do practice and qualifying.
+ * A driver's fastest valid lap in the matching parts of a session, or null if they set none.
  * iRacing gives times in ten-thousandths of a second; records use milliseconds, as shown.
  */
-function findBestLap(result, custId) {
-  if (!result.official_session) return null;
-
+function fastestLap(result, custId, sessionType) {
   let best = null;
   for (const session of result.session_results) {
-    if (!/race/i.test(session.simsession_type_name)) continue; // there can be several, such as heats
+    if (!sessionType.test(session.simsession_type_name)) continue; // there can be several, such as heats
     const row = findDriver(session.results, custId);
     if (!(row?.best_lap_time > 0)) continue;
     const time = Math.round(row.best_lap_time / 10);
@@ -70,6 +69,8 @@ function findBestLap(result, custId) {
       time,
       car: row.car_name,
       className: className(row.car_name || '', row.car_class_short_name || row.car_class_name || ''),
+      session: /qualif/i.test(session.simsession_type_name) ? 'Qualifying' : /race/i.test(session.simsession_type_name) ? 'Race' : 'Practice',
+      weather: describeWeather(session, result.weather),
     };
   }
   if (!best) return null;
@@ -85,6 +86,12 @@ function findBestLap(result, custId) {
     date: result.start_time,
   };
 }
+
+/** Best race lap. Hosted, league and unofficial races don't count. */
+const findBestLap = (result, custId) => (result.official_session ? fastestLap(result, custId, /race/i) : null);
+
+/** Best practice or qualifying lap, whether before a race or in an open practice session. */
+const findPracticeLap = (result, custId) => fastestLap(result, custId, /practice|qualif/i);
 
 const boardKey = (lap) => `${lap.trackId}-${lap.className.toLowerCase().replace(/\bclass\b/g, '').replace(/[^a-z0-9]+/g, '')}`.slice(0, 80);
 
@@ -115,28 +122,29 @@ function keepOfficialLaps(data) {
   return { boards, seeded: [], officialOnly: true };
 }
 
-/** Each linked member's best race lap for every track and class. The fastest is the team record. */
+/** Each linked member's best lap for every track and class. The fastest is the team record. */
 class LapRecords {
-  constructor() {
+  constructor(fileName) {
+    this.file = path.join(DATA_DIR, fileName);
     this.data = keepOfficialLaps(this._load());
     this.data.boards = regroup(this.data.boards);
   }
 
   _load() {
     try {
-      if (fs.existsSync(RECORDS_FILE)) return JSON.parse(fs.readFileSync(RECORDS_FILE, 'utf8'));
+      if (fs.existsSync(this.file)) return JSON.parse(fs.readFileSync(this.file, 'utf8'));
     } catch (error) {
       // Keep the damaged file, because the next save would replace it
       console.error('[Lap records] Could not read the saved records:', error.message);
-      fs.copyFileSync(RECORDS_FILE, `${RECORDS_FILE}.damaged`);
+      fs.copyFileSync(this.file, `${this.file}.damaged`);
     }
     return { boards: {}, seeded: [] };
   }
 
   save() {
     try {
-      fs.mkdirSync(path.dirname(RECORDS_FILE), { recursive: true });
-      fs.writeFileSync(RECORDS_FILE, JSON.stringify(this.data, null, 2));
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+      fs.writeFileSync(this.file, JSON.stringify(this.data, null, 2));
     } catch (error) {
       console.error('[Lap records] Could not save:', error.message);
     }
@@ -155,8 +163,8 @@ class LapRecords {
     if (own && own.time <= lap.time) return null;
 
     const previous = this.ranking(key)[0] ?? null;
-    const { time, car, subsessionId, date } = lap;
-    board.drivers[custId] = { driver, time, car, subsessionId, date };
+    const { time, car, session, weather, subsessionId, date } = lap;
+    board.drivers[custId] = { driver, time, car, session, weather, subsessionId, date };
     this.data.boards[key] = board;
     this.save();
 
@@ -194,9 +202,23 @@ class LapRecords {
     this.data.seeded.push(custId);
     this.save();
   }
+
+  /** Whether a member's laps from a session have already been counted. */
+  isRead(custId, subsessionId) {
+    return this.data.read?.[custId]?.includes(subsessionId) ?? false;
+  }
+
+  markRead(custId, subsessionId) {
+    this.data.read ??= {};
+    this.data.read[custId] = [...(this.data.read[custId] ?? []), subsessionId].slice(-MAX_READ_SESSIONS);
+    this.save();
+  }
 }
 
-module.exports = new LapRecords();
+// Official race laps, and separately practice and qualifying laps, which have no roles
+module.exports = new LapRecords('lap-records.json');
+module.exports.practice = new LapRecords('practice-laps.json');
+module.exports.findPracticeLap = findPracticeLap;
 module.exports.findBestLap = findBestLap;
 module.exports.regroup = regroup;
 module.exports.keepOfficialLaps = keepOfficialLaps;

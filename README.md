@@ -52,7 +52,7 @@ Link your Discord account to your iRacing profile for quick personal commands:
 
 ### Team Lap Records
 
-- `/records [search]` — Fastest lap by any linked member for each track and class. If one board matches, shows its full ranking.
+- `/records [search] [laps]` — Fastest lap by any linked member for each track and class, from official races or from practice and qualifying. If one board matches, shows its full ranking.
 
 ### Season & Results
 
@@ -77,6 +77,7 @@ The bot runs background tasks automatically (configure via `.env`):
 - **Special Event Alerts** — Alerts for major endurance events like Daytona 24, Spa 24, Le Mans, etc.
 - **Auto Race Reports** — Every 3 minutes, posts a report for each race a linked member has finished since linking: official, hosted and league (league results only if the bot's iRacing account can view them). Shows position, split, class, lap times, pace, consistency, iR/SR change and which laps had incidents. Pace is the average of the racing laps, leaving out lap 1, pit stops and laps out of the pits; consistency is how much those laps vary, as a percentage of pace. Races that started more than 48 hours ago are skipped. Requires `RACE_REPORT_CHANNEL_ID`, or falls back to `ALERT_CHANNEL_ID`. To see how a report looks, run `npm run test-report -- <customer number>`: it posts a linked member's latest race, marked as a test.
 - **Team Lap Records** — Posts when a linked member sets or beats the team's fastest race lap for a track layout and class (requires `LAP_RECORD_CHANNEL_ID`). Only laps set in official races count, not hosted, league or unofficial races, and not practice or qualifying. A member's recent official races are added quietly as a starting point. The main sports, formula and NASCAR classes are each one class whatever a series calls them.
+- **Practice and Qualifying Laps** — The same posts for the fastest practice or qualifying lap, with no roles (requires `PRACTICE_LAP_CHANNEL_ID`). Counts open practice sessions and the practice and qualifying before series races, once the session has ended. Test drives, time trials, and hosted and league sessions don't count. Laps from a member's first check are saved quietly.
 - **Lap Record Roles** — At major tracks, record holders get a role such as "👑 Spa GT3", "👑 Interlagos F1 W13" or "👑 Talladega NASCAR Cup". Sports cars have roles at endurance tracks, formula cars at those and grand prix tracks, NASCAR and ARCA on ovals, and IndyCar and Indy NXT at all three. The bot creates the roles when first needed and moves them when a record is beaten. It needs the **Manage Roles** permission, and `DISCORD_GUILD_ID` and `LAP_RECORD_CHANNEL_ID` set. The tracks and classes are listed at the top of `src/recordRoles.js`.
 
 ## Setup
@@ -123,6 +124,7 @@ ALERT_CHANNEL_ID=channel_id_for_race_alerts
 SCHEDULE_CHANNEL_ID=channel_id_for_weekly_schedule_posts
 RACE_REPORT_CHANNEL_ID=channel_id_for_auto_race_reports
 LAP_RECORD_CHANNEL_ID=channel_id_for_team_lap_records
+PRACTICE_LAP_CHANNEL_ID=channel_id_for_practice_and_qualifying_laps
 ```
 
 #### Sharing a Discord app with the TOGA website
