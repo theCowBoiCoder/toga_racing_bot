@@ -83,6 +83,13 @@ class Store {
   }
 
   /**
+   * Get the Discord user linked to a customer number, or null.
+   */
+  getDiscordId(custId) {
+    return Object.keys(this.links).find((userId) => this.links[userId].cust_id === custId) ?? null;
+  }
+
+  /**
    * Get all linked accounts.
    */
   getAllLinks() {
