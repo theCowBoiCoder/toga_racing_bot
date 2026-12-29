@@ -309,7 +309,8 @@ class Automation {
       await this.updateLapRecord(link, results.get(race.id));
 
       if (embed) {
-        await channel.send({ embeds: [embed], allowedMentions: { parse: [] } });
+        // Tags only notify people from the message text, not from inside the embed
+        await channel.send({ content: `<@${discordUserId}>`, embeds: [embed], allowedMentions: { users: [discordUserId] } });
         console.log(`[Automation] Posted race report for ${link.display_name} (subsession ${race.id})`);
       }
       store.markRaceReported(custId, race.id);
