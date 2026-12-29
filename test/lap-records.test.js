@@ -67,6 +67,8 @@ test('new and improved records are announced once, slower laps are not', async (
   await automation.checkRaceReports();
 
   assert.equal(posts.reports.length, 4);
+  assert.equal(posts.reports[0].content, '<@d1>');
+  assert.deepEqual(posts.reports[0].allowedMentions, { users: ['d1'] });
   assert.equal(posts.records.length, 2);
   const [first, improved] = posts.records.map((post) => new EmbedBuilder(post.embeds[0]).toJSON());
   assert.match(first.title, /New team lap record/);
