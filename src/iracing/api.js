@@ -2,6 +2,7 @@ const https = require('https');
 const Cache = require('./cache');
 
 const API_BASE = 'https://members-ng.iracing.com';
+const REQUEST_TIMEOUT_MS = 30 * 1000;
 
 class IracingAPI {
   constructor(auth) {
@@ -77,6 +78,8 @@ class IracingAPI {
             if (res.statusCode !== 200) {
               const error = new Error(`iRacing API error (${res.statusCode}): ${body.substring(0, 200)}`);
               error.status = res.statusCode;
+              // When the request limit clears, in seconds since 1970
+              error.retryAt = Number(res.headers['x-ratelimit-reset']) * 1000 || null;
               reject(error);
               return;
             }
@@ -87,6 +90,8 @@ class IracingAPI {
         });
       });
 
+      // Without this, one stuck request would stop every later check
+      req.setTimeout(REQUEST_TIMEOUT_MS, () => req.destroy(new Error('iRacing took too long to answer')));
       req.on('error', reject);
       req.end();
     });
