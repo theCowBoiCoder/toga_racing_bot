@@ -169,7 +169,7 @@ class LapRecords {
     this.save();
 
     if (previous && previous.time <= time) return null;
-    return { key, board, previous, record: board.drivers[custId] };
+    return { key, board, previous, record: { custId, ...board.drivers[custId] } };
   }
 
   /**

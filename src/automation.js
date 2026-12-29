@@ -349,10 +349,12 @@ class Automation {
   }
 
   async postLap(channelId, change, options) {
+    const driverId = store.getDiscordId(change.record.custId);
+    const beatenId = change.previous && store.getDiscordId(change.previous.custId);
     try {
       // Problems with this channel must not hold up anything else
       const channel = await this.client.channels.fetch(channelId);
-      await channel.send(buildRecordMessage(change, this.logoUrl(), options));
+      await channel.send(buildRecordMessage(change, this.logoUrl(), { ...options, driverId, beatenId }));
       console.log(`[Automation] Posted ${options.practice ? 'practice lap' : 'lap record'} for ${change.record.driver} at ${change.board.track}`);
     } catch (err) {
       console.error(`[Automation] ${options.practice ? 'Practice lap' : 'Lap record'} saved but not posted:`, err.message);

@@ -21,7 +21,7 @@ const header = (logoUrl, practice) => ({
 });
 
 /** The channel message for a new or beaten team record, or for the fastest practice or qualifying lap. */
-function buildRecordMessage({ key, board, previous, record }, logoUrl, { role, practice = false } = {}) {
+function buildRecordMessage({ key, board, previous, record }, logoUrl, { role, practice = false, driverId, beatenId } = {}) {
   const title = practice
     ? (previous ? '⏱️ Fastest team lap beaten!' : '⏱️ New fastest team lap!')
     : (previous ? '🏆 Improved team lap record!' : '🏆 New team lap record!');
@@ -45,7 +45,14 @@ function buildRecordMessage({ key, board, previous, record }, logoUrl, { role, p
   };
   const button = new ButtonBuilder()
     .setCustomId((practice ? PRACTICE_PREFIX : RANKING_PREFIX) + key).setLabel('View ranking').setEmoji('📊').setStyle(ButtonStyle.Secondary);
-  return { embeds: [embed], components: [new ActionRowBuilder().addComponents(button)], allowedMentions: { parse: [] } };
+  // Tags only notify people from the message text, not from inside the embed
+  const beaten = beatenId && beatenId !== driverId ? beatenId : null;
+  return {
+    content: driverId ? `<@${driverId}>${beaten ? ` just beat <@${beaten}>'s time!` : ''}` : undefined,
+    embeds: [embed],
+    components: [new ActionRowBuilder().addComponents(button)],
+    allowedMentions: { users: [driverId, beaten].filter(Boolean) },
+  };
 }
 
 function buildRankingEmbed(board, drivers, logoUrl, practice = false) {

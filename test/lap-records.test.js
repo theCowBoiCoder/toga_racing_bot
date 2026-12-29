@@ -180,7 +180,10 @@ test('a record role is created once and passed to whoever beats the record', asy
   assert.equal(server.roles.length, 2);
   assert.equal(server.roles[1].permissions, '0');
   assert.match(posts.records.at(-1).embeds[0].description, /<@&r1> now belongs to <@d2>/);
-  assert.deepEqual(posts.records.at(-1).allowedMentions, { parse: [] });
+  assert.equal(posts.records.at(-1).content, "<@d2> just beat <@d1>'s time!");
+  assert.deepEqual(posts.records.at(-1).allowedMentions, { users: ['d2', 'd1'] });
+  assert.equal(posts.records[0].content, '<@d1>'); // beat their own time
+  assert.deepEqual(posts.records[0].allowedMentions, { users: ['d1'] });
 
   const { writes } = server;
   await automation.checkRaceReports();
@@ -367,6 +370,7 @@ test('practice and qualifying laps go to their own channel, without roles or rac
 
   assert.equal(posts.practice.length, 1); // Driver 1 is checked first, and Driver 2 is slower
   const [post] = posts.practice;
+  assert.equal(post.content, '<@d1>');
   assert.match(post.embeds[0].title, /New fastest team lap/);
   assert.match(post.embeds[0].description, /New:\*\* `02:05\.000` – \*\*Driver 1\*\*\n-# Set in Qualifying/);
   assert.doesNotMatch(post.embeds[0].description, /belongs to/);
