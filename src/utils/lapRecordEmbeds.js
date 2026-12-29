@@ -1,4 +1,6 @@
-const { ActionRowBuilder, ButtonBuilder, ButtonStyle, escapeMarkdown } = require('discord.js');
+const {
+  ButtonBuilder, ButtonStyle, ContainerBuilder, MessageFlags, SectionBuilder, TextDisplayBuilder, ThumbnailBuilder, escapeMarkdown,
+} = require('discord.js');
 const { weatherLine } = require('./weather');
 
 const TOGA_PURPLE = 0x1a0b4c;
@@ -14,44 +16,57 @@ function formatTime(ms) {
 
 const seconds = (ms) => (ms / 1000).toFixed(3);
 const resultUrl = (id) => `https://members-ng.iracing.com/web/racing/results-stats/results?subsessionid=${id}`;
+const boardName = (practice) => `TOGA Racing • ${practice ? 'Practice & Qualifying Laps' : 'Lap Records'}`;
 const header = (logoUrl, practice) => ({
   color: TOGA_PURPLE,
-  author: { name: `TOGA Racing • ${practice ? 'Practice & Qualifying Laps' : 'Lap Records'}`, icon_url: logoUrl },
+  author: { name: boardName(practice), icon_url: logoUrl },
   thumbnail: logoUrl ? { url: logoUrl } : undefined,
 });
 
-/** The channel message for a new or beaten team record, or for the fastest practice or qualifying lap. */
+/**
+ * The channel message for a new or beaten team record, or for the fastest practice or qualifying lap.
+ * It uses Discord's message components, as tags inside an embed don't notify anyone.
+ */
 function buildRecordMessage({ key, board, previous, record }, logoUrl, { role, practice = false, driverId, beatenId } = {}) {
   const title = practice
     ? (previous ? '⏱️ Fastest team lap beaten!' : '⏱️ New fastest team lap!')
     : (previous ? '🏆 Improved team lap record!' : '🏆 New team lap record!');
   const weather = weatherLine(record.weather);
-  const line = (lap, gain = '') => `\`${formatTime(lap.time)}\`${gain} – **${escapeMarkdown(lap.driver)}**`;
-  const embed = {
-    ...header(logoUrl, practice),
-    title,
-    url: resultUrl(record.subsessionId),
-    description: [
-      `🛣️ **Track:** ${escapeMarkdown(board.track)}`,
-      `🏷️ **Class:** ${escapeMarkdown(board.className)}`,
-      `🏎️ **Car:** ${escapeMarkdown(record.car)}`,
-      weather ? `🌡️ **Weather:** ${weather}` : null,
-      '',
-      previous ? `**Old:** ${line(previous)}` : null,
-      `**New:** ${line(record, previous ? ` (-${seconds(previous.time - record.time)}s)` : '')}`,
-      role ? `\n<@&${role.roleId}> now belongs to <@${role.holder}>` : null,
-      `-# ${practice ? `Set in ${record.session} • session` : 'Race'} started <t:${Math.floor(Date.parse(record.date) / 1000)}:f>`,
-    ].filter((text) => text !== null).join('\n'),
-  };
+  const line = (lap, discordId, gain = '') => (
+    `\`${formatTime(lap.time)}\`${gain} – **${escapeMarkdown(lap.driver)}**${discordId ? ` (<@${discordId}>)` : ''}`
+  );
+  const lines = (...items) => new TextDisplayBuilder().setContent(items.filter(Boolean).join('\n'));
+
+  const details = lines(
+    `-# ${boardName(practice)}`,
+    `### [${title}](${resultUrl(record.subsessionId)})`,
+    `🛣️ **Track:** ${escapeMarkdown(board.track)}`,
+    `🏷️ **Class:** ${escapeMarkdown(board.className)}`,
+    `🏎️ **Car:** ${escapeMarkdown(record.car)}`,
+    weather && `🌡️ **Weather:** ${weather}`,
+  );
+  const times = lines(
+    previous && `**Old:** ${line(previous, beatenId)}`,
+    `**New:** ${line(record, driverId, previous ? ` (-${seconds(previous.time - record.time)}s)` : '')}`,
+    role && `<@&${role.roleId}> now belongs to <@${role.holder}>`,
+    `-# ${practice ? `Set in ${record.session} • session` : 'Race'} started <t:${Math.floor(Date.parse(record.date) / 1000)}:f>`,
+  );
   const button = new ButtonBuilder()
     .setCustomId((practice ? PRACTICE_PREFIX : RANKING_PREFIX) + key).setLabel('View ranking').setEmoji('📊').setStyle(ButtonStyle.Secondary);
-  // Tags only notify people from the message text, not from inside the embed
-  const beaten = beatenId && beatenId !== driverId ? beatenId : null;
+
+  const container = new ContainerBuilder().setAccentColor(TOGA_PURPLE);
+  if (logoUrl) {
+    container.addSectionComponents(new SectionBuilder().addTextDisplayComponents(details)
+      .setThumbnailAccessory(new ThumbnailBuilder().setURL(logoUrl)));
+  } else {
+    container.addTextDisplayComponents(details);
+  }
+  container.addSectionComponents(new SectionBuilder().addTextDisplayComponents(times).setButtonAccessory(button));
+
   return {
-    content: driverId ? `<@${driverId}>${beaten ? ` just beat <@${beaten}>'s time!` : ''}` : undefined,
-    embeds: [embed],
-    components: [new ActionRowBuilder().addComponents(button)],
-    allowedMentions: { users: [driverId, beaten].filter(Boolean) },
+    flags: MessageFlags.IsComponentsV2,
+    components: [container],
+    allowedMentions: { users: [...new Set([driverId, beatenId].filter(Boolean))] },
   };
 }
 

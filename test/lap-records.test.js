@@ -5,7 +5,7 @@ const test = require('node:test');
 // Keep everything in memory: tests must never touch data/
 fs.writeFileSync = () => {};
 
-const { ActionRowBuilder, EmbedBuilder, PermissionsBitField } = require('discord.js');
+const { EmbedBuilder, PermissionsBitField } = require('discord.js');
 const store = require('../src/store');
 const lapRecords = require('../src/lapRecords');
 const records = require('../src/commands/records');
@@ -15,6 +15,16 @@ const { RecordRoles, roleName } = require('../src/recordRoles');
 
 console.log = () => {};
 console.error = () => {};
+
+/** The text and button of a lap post, checked against Discord's rules by discord.js. */
+function readPost(post) {
+  assert.equal(post.flags, 32768);
+  const parts = post.components[0].toJSON().components;
+  return {
+    text: parts.flatMap((item) => item.components ?? [item]).map((item) => item.content).join('\n'),
+    customId: parts.at(-1).accessory.custom_id,
+  };
+}
 
 const HOUR = 60 * 60 * 1000;
 const row = (custId, time, more) => ({
@@ -70,19 +80,19 @@ test('new and improved records are announced once, slower laps are not', async (
   assert.equal(posts.reports[0].content, '<@d1>');
   assert.deepEqual(posts.reports[0].allowedMentions, { users: ['d1'] });
   assert.equal(posts.records.length, 2);
-  const [first, improved] = posts.records.map((post) => new EmbedBuilder(post.embeds[0]).toJSON());
-  assert.match(first.title, /New team lap record/);
-  assert.match(first.description, /Circuit Paul Ricard - Grand Prix\n.*GTP\n.*Porsche 963 GTP\n\n\*\*New:\*\* `01:52\.405` – \*\*Driver 1\*\*/);
-  assert.match(improved.title, /Improved/);
-  assert.match(improved.description, /Old:\*\* `01:52\.405` – \*\*Driver 1\*\*\n\*\*New:\*\* `01:52\.341` \(-0\.064s\) – \*\*Driver 1/);
-  assert.ok(ActionRowBuilder.from(posts.records[0].components[0]).toJSON().components[0].custom_id.startsWith('laprank:7-gtp'));
+  const [first, improved] = posts.records.map(readPost);
+  assert.match(first.text, /New team lap record/);
+  assert.match(first.text, /Circuit Paul Ricard - Grand Prix\n.*GTP\n.*Porsche 963 GTP\n\*\*New:\*\* `01:52\.405` – \*\*Driver 1\*\* \(<@d1>\)/);
+  assert.match(improved.text, /Improved/);
+  assert.match(improved.text, /Old:\*\* `01:52\.405` – \*\*Driver 1\*\* \(<@d1>\)\n\*\*New:\*\* `01:52\.341` \(-0\.064s\) – \*\*Driver 1/);
+  assert.ok(first.customId.startsWith('laprank:7-gtp'));
 });
 
 test('races from before linking set the starting records quietly, once', async () => {
   const { automation, posts } = setup({ 1: [[10, -5, result(10, [row(1, 1120000)])], [11, 0, result(11, [row(1, 1110000)])]] });
   await automation.checkRaceReports();
   assert.equal(posts.records.length, 1);
-  assert.match(posts.records[0].embeds[0].description, /Old:\*\* `01:52\.000`/);
+  assert.match(readPost(posts.records[0]).text, /Old:\*\* `01:52\.000`/);
   assert.deepEqual(lapRecords.data.seeded, [1]);
 });
 
@@ -181,10 +191,9 @@ test('a record role is created once and passed to whoever beats the record', asy
   assert.equal(server.held.admin, undefined); // a role that grants something is never used
   assert.equal(server.roles.length, 2);
   assert.equal(server.roles[1].permissions, '0');
-  assert.match(posts.records.at(-1).embeds[0].description, /<@&r1> now belongs to <@d2>/);
-  assert.equal(posts.records.at(-1).content, "<@d2> just beat <@d1>'s time!");
+  assert.match(readPost(posts.records.at(-1)).text, /<@&r1> now belongs to <@d2>/);
+  assert.match(readPost(posts.records.at(-1)).text, /Old:.*Driver 1\*\* \(<@d1>\)\n.*New:.*Driver 2\*\* \(<@d2>\)/);
   assert.deepEqual(posts.records.at(-1).allowedMentions, { users: ['d2', 'd1'] });
-  assert.equal(posts.records[0].content, '<@d1>'); // beat their own time
   assert.deepEqual(posts.records[0].allowedMentions, { users: ['d1'] });
 
   const { writes } = server;
@@ -367,25 +376,25 @@ test('practice and qualifying laps go to their own channel, without roles or rac
   await automation.checkRaceReports();
 
   assert.equal(posts.records.length, 1);
-  assert.match(posts.records[0].embeds[0].description, /New:\*\* `02:04\.000`/);
-  assert.match(posts.records[0].embeds[0].description, /Weather:\*\* 🌤️ Partly cloudy • 24 °C • Wind 13 km\/h S\n/);
+  assert.match(readPost(posts.records[0]).text, /New:\*\* `02:04\.000`/);
+  assert.match(readPost(posts.records[0]).text, /Weather:\*\* 🌤️ Partly cloudy • 24 °C • Wind 13 km\/h S\n/);
 
   assert.equal(posts.practice.length, 1); // Driver 1 is checked first, and Driver 2 is slower
   const [post] = posts.practice;
-  assert.equal(post.content, '<@d1>');
-  assert.match(post.embeds[0].title, /New fastest team lap/);
-  assert.match(post.embeds[0].description, /New:\*\* `02:05\.000` – \*\*Driver 1\*\*\n-# Set in Qualifying/);
-  assert.doesNotMatch(post.embeds[0].description, /belongs to/);
+  assert.deepEqual(post.allowedMentions, { users: ['d1'] });
+  assert.match(readPost(post).text, /New fastest team lap/);
+  assert.match(readPost(post).text, /New:\*\* `02:05\.000` – \*\*Driver 1\*\* \(<@d1>\)\n-# Set in Qualifying/);
+  assert.doesNotMatch(readPost(post).text, /belongs to/);
   assert.deepEqual(server.roles.filter((role) => role.permissions === '0').map((role) => role.name), ['👑 Spa GTP']);
 
   practices[2][1][3] = -0.01; // it has now ended
   await automation.checkRaceReports();
-  assert.match(posts.practice[1].embeds[0].title, /Fastest team lap beaten/);
-  assert.match(posts.practice[1].embeds[0].description, /Old:\*\* `02:05\.000`[^]*\(-5\.000s\) – \*\*Driver 2/);
+  assert.match(readPost(posts.practice[1]).text, /Fastest team lap beaten/);
+  assert.match(readPost(posts.practice[1]).text, /Old:\*\* `02:05\.000`[^]*\(-5\.000s\) – \*\*Driver 2/);
 
   const replies = [];
   const reply = async (message) => replies.push(message);
-  const customId = ActionRowBuilder.from(post.components[0]).toJSON().components[0].custom_id;
+  const customId = readPost(post).customId;
   assert.ok(records.handlesButton(customId));
   await records.button({ client: {}, customId, reply });
   assert.match(replies[0].embeds[0].description, /02:00\.000[^]*Practice • 🌤️ Partly cloudy • 24 °C\n🥈 `02:05\.000`[^]*Qualifying/);
@@ -401,5 +410,5 @@ test('rain is shown, and a failing practice session does not stop the rest', asy
   practices[1].push([60, 0, undefined], [61, 0, result(61, [], { session_results: [part('Open Practice', [row(1, 1110000)], { precip_mm: 3, avg_skies: 3 })] })]);
   await automation.checkRaceReports();
   assert.equal(posts.practice.length, 1);
-  assert.match(posts.practice[0].embeds[0].description, /🌥️ Overcast • 24 °C • 🌧️ Rain • Wind/);
+  assert.match(readPost(posts.practice[0]).text, /🌥️ Overcast • 24 °C • 🌧️ Rain • Wind/);
 });
